@@ -102,6 +102,120 @@ const HINTS = {
 let syncPromise = null;
 let synced = false;
 
+async function hasColumn(conn, schemaName, tableName, columnName) {
+  const [rows] = await conn.query(
+    `SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS
+      WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+    [schemaName, tableName, columnName]
+  );
+  return Boolean(rows[0]?.cnt);
+}
+
+async function ensureNormalizedColumnsAndData(conn, activeDb) {
+  // Customer room number
+  if (!(await hasColumn(conn, activeDb, 'customer', 'room_number'))) {
+    await conn.query('ALTER TABLE customer ADD COLUMN room_number VARCHAR(30) NULL AFTER roll_number');
+  }
+
+  // laundry_order structured columns (qr_code, delivery_option, payment_mode)
+  if (!(await hasColumn(conn, activeDb, 'laundry_order', 'qr_code'))) {
+    await conn.query('ALTER TABLE laundry_order ADD COLUMN qr_code VARCHAR(64) NULL AFTER order_code');
+    await conn.query('CREATE INDEX idx_order_qr ON laundry_order (qr_code)').catch(() => {});
+  }
+  if (!(await hasColumn(conn, activeDb, 'laundry_order', 'delivery_option'))) {
+    await conn.query('ALTER TABLE laundry_order ADD COLUMN delivery_option VARCHAR(60) NULL AFTER delivery_date');
+  }
+  if (!(await hasColumn(conn, activeDb, 'laundry_order', 'payment_mode'))) {
+    await conn.query(
+      "ALTER TABLE laundry_order ADD COLUMN payment_mode ENUM('subscription','direct') NOT NULL DEFAULT 'subscription' AFTER total_amount"
+    );
+  }
+
+  // delivery.handover_point
+  if (!(await hasColumn(conn, activeDb, 'delivery', 'handover_point'))) {
+    await conn.query('ALTER TABLE delivery ADD COLUMN handover_point VARCHAR(60) NULL AFTER delivery_type');
+  }
+
+  // payment: support both subscription_id and order_id payments cleanly
+  const [paySubNull] = await conn.query(
+    `SELECT IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS
+      WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'payment' AND COLUMN_NAME = 'subscription_id'`,
+    [activeDb]
+  );
+  if (paySubNull[0]?.IS_NULLABLE === 'NO') {
+    await conn.query('ALTER TABLE payment MODIFY COLUMN subscription_id INT NULL').catch(async () => {
+      await conn.query('ALTER TABLE payment DROP FOREIGN KEY fk_payment_sub').catch(() => {});
+      await conn.query('ALTER TABLE payment MODIFY COLUMN subscription_id INT NULL');
+      await conn.query(
+        'ALTER TABLE payment ADD CONSTRAINT fk_payment_sub FOREIGN KEY (subscription_id) REFERENCES customer_subscription(subscription_id) ON DELETE CASCADE ON UPDATE CASCADE'
+      ).catch(() => {});
+    });
+  }
+  if (!(await hasColumn(conn, activeDb, 'payment', 'order_id'))) {
+    await conn.query('ALTER TABLE payment ADD COLUMN order_id INT NULL AFTER subscription_id');
+    await conn.query('CREATE INDEX idx_payment_order ON payment (order_id, status)').catch(() => {});
+    await conn.query(
+      'ALTER TABLE payment ADD CONSTRAINT fk_payment_order FOREIGN KEY (order_id) REFERENCES laundry_order(order_id) ON DELETE CASCADE ON UPDATE CASCADE'
+    ).catch(() => {});
+  }
+
+  // Arrange any legacy un-backfilled rows into the proper structured columns
+  await conn.query(`
+    UPDATE laundry_order o
+      JOIN customer c ON c.customer_id = o.customer_id
+       SET o.qr_code = CONCAT('HYDRAWASH|', o.order_code, '|', c.bag_id)
+     WHERE o.qr_code IS NULL OR o.qr_code = ''
+  `);
+
+  // Move "[Hostel Counter Desk] note" prefixes out of remarks into delivery_option
+  const [prefixedOrders] = await conn.query(
+    "SELECT order_id, remarks FROM laundry_order WHERE delivery_option IS NULL AND remarks LIKE '[%]%'"
+  );
+  for (const row of prefixedOrders) {
+    const m = /^\[([^\]]+)\]\s*(.*)$/.exec(String(row.remarks || '').trim());
+    if (m) {
+      const opt = m[1].trim().slice(0, 60);
+      const cleanNote = m[2].trim() || null;
+      await conn.query(
+        'UPDATE laundry_order SET delivery_option = ?, remarks = ? WHERE order_id = ?',
+        [opt, cleanNote, row.order_id]
+      );
+    }
+  }
+
+  await conn.query(
+    "UPDATE laundry_order SET payment_mode = 'direct' WHERE subscription_id IS NULL AND payment_mode <> 'direct'"
+  );
+
+  await conn.query(`
+    UPDATE delivery d
+      JOIN laundry_order o ON o.order_id = d.order_id
+       SET d.handover_point = o.delivery_option
+     WHERE d.handover_point IS NULL AND o.delivery_option IS NOT NULL
+  `);
+
+  await conn.query(`
+    UPDATE delivery d
+      JOIN laundry_order o ON o.order_id = d.order_id
+       SET d.status = 'Completed',
+           d.actual_time = COALESCE(d.actual_time, o.updated_at, NOW())
+     WHERE o.status = 'Delivered' AND d.status = 'Scheduled'
+  `);
+
+  await conn.query(`
+    UPDATE delivery d
+      JOIN laundry_order o ON o.order_id = d.order_id
+      LEFT JOIN (
+        SELECT order_id, MAX(changed_by) AS staff_id
+          FROM order_status_history
+         WHERE new_status = 'Delivered' AND changed_by IS NOT NULL
+         GROUP BY order_id
+      ) h ON h.order_id = o.order_id
+       SET d.staff_id = h.staff_id
+     WHERE d.status = 'Completed' AND d.staff_id IS NULL AND h.staff_id IS NOT NULL
+  `);
+}
+
 /**
  * Non-destructively ensures `hydrawash_db` schema, triggers, views, and
  * authentic reference catalogues exist and stay up to date without wiping real user data.
@@ -152,28 +266,18 @@ async function ensureDatabaseSynced() {
         });
       }
 
-      // 2. Ensure `room_number` column exists on `customer` even on older schemas
-      const [roomCol] = await conn.query(
-        `SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS
-          WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'customer' AND COLUMN_NAME = 'room_number'`,
-        [activeDb]
-      );
-      if (!roomCol[0]?.cnt) {
-        await conn.query('ALTER TABLE customer ADD COLUMN room_number VARCHAR(30) NULL AFTER roll_number');
-      }
+      // 2. Ensure normalized columns & backfill structured row values
+      await ensureNormalizedColumnsAndData(conn, activeDb);
 
       // 3. Ensure up-to-date Workbench / API views exist (works on both MySQL 8 and triggerless clouds)
-      const [viewCol] = await conn.query(
-        `SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS
-          WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'v_order_summary' AND COLUMN_NAME = 'room_number'`,
-        [activeDb]
-      );
+      const hasQrViewCol = await hasColumn(conn, activeDb, 'v_order_summary', 'qr_code');
+      const hasDeliveryViewCol = await hasColumn(conn, activeDb, 'v_order_summary', 'delivery_option');
       const [itemView] = await conn.query(
         `SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.VIEWS
           WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'v_order_item_details'`,
         [activeDb]
       );
-      if (!viewCol[0]?.cnt || !itemView[0]?.cnt) {
+      if (!hasQrViewCol || !hasDeliveryViewCol || !itemView[0]?.cnt) {
         await runSqlFile(conn, path.resolve(__dirname, '../../sql/schema.sql'), {
           skipUseDatabase: true,
           skipDropDatabase: true,

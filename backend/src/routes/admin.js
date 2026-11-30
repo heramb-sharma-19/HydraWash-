@@ -20,7 +20,8 @@ const OPS = ['Admin', 'Operator'];
 
 async function loadAdminOrderDetails(connOrDb, orderCode) {
   const [[o]] = await connOrDb.query(
-    `SELECT o.order_id, o.order_code, o.order_date, o.pickup_date, o.delivery_date, o.status,
+    `SELECT o.order_id, o.order_code, o.qr_code, o.delivery_option, o.payment_mode,
+            o.order_date, o.pickup_date, o.delivery_date, o.status,
             o.total_count, o.total_amount, o.remarks,
             c.customer_id AS registered_id, c.name AS customer, c.email, c.phone, c.roll_number,
             c.bag_id, c.room_number, c.account_status, ca.campus_name, r.residence_name
@@ -51,7 +52,7 @@ async function loadAdminOrderDetails(connOrDb, orderCode) {
     [o.order_id]
   );
   const [deliveries] = await connOrDb.query(
-    `SELECT d.delivery_id, d.delivery_type, d.scheduled_time, d.actual_time, d.status, s.name AS staff
+    `SELECT d.delivery_id, d.delivery_type, d.handover_point, d.scheduled_time, d.actual_time, d.status, s.name AS staff
        FROM delivery d
        LEFT JOIN staff s ON s.staff_id = d.staff_id
       WHERE d.order_id = ?`,
@@ -61,7 +62,7 @@ async function loadAdminOrderDetails(connOrDb, orderCode) {
   delete o.order_id;
   return {
     ...o,
-    qr_payload: buildQrPayload(o.order_code, o.bag_id),
+    qr_payload: o.qr_code || buildQrPayload(o.order_code, o.bag_id),
     items,
     timeline,
     deliveries,
@@ -89,7 +90,8 @@ router.get('/orders', requireAuth(...ANY_STAFF), asyncHandler(async (req, res) =
                 JOIN campus ca ON ca.campus_id = r.campus_id WHERE ${clause}`;
   const [[{ total }]] = await db.query(`SELECT COUNT(*) AS total ${base}`, params);
   const [rows] = await db.query(
-    `SELECT o.order_code, o.order_date, o.status, o.total_count, o.total_amount,
+    `SELECT o.order_code, o.qr_code, o.delivery_option, o.payment_mode,
+            o.order_date, o.status, o.total_count, o.total_amount,
             c.customer_id AS registered_id, c.name AS customer, c.bag_id, c.room_number,
             ca.campus_name, r.residence_name
      ${base} ORDER BY o.order_date DESC, o.order_id DESC LIMIT ? OFFSET ?`, [...params, limit, offset]);

@@ -121,18 +121,30 @@ function check(name, cond, extra = '') {
       payment_mode: 'direct',
       items: [{ item_id: 8, quantity: 2 }],
     }, T);
-    check('book drop-off works without service_id and returns QR payload', r.status === 201 && r.data.total_count === 2 && Boolean(r.data.qr_payload), JSON.stringify(r.data));
+    check('book drop-off works without service_id and returns QR payload',
+      r.status === 201 && r.data.total_count === 2 && Boolean(r.data.qr_payload)
+      && r.data.delivery_type === 'Hostel Counter Desk' && r.data.payment_mode === 'direct',
+      JSON.stringify(r.data));
+    const bookCode = r.data?.order_code;
+    const bookQr = r.data?.qr_payload;
 
     r = await call('GET', '/api/me/home', null, T);
     check('quota went up by 1', r.data.quota.cycles_used === usedBefore + 1);
     r = await call('GET', '/api/orders/' + code, null, T);
-    check('own order readable', r.status === 200 && r.data.total_count === 4);
+    check('own order readable with normalized columns',
+      r.status === 200 && r.data.total_count === 4 && r.data.qr_code === r.data.qr_payload
+      && r.data.payment_mode === 'subscription' && Boolean(r.data.delivery_option));
     r = await call('GET', '/api/orders?status=Created', null, T);
     check('filter by status chip', r.status === 200 && r.data.orders.some((o) => o.order_code === code));
     r = await call('GET', `/api/orders?q=${code.slice(0, 4)}`, null, T);
     check('search order id', r.data.orders.some((o) => o.order_code === code));
     r = await call('GET', `/api/public/track/${code}`);
     check('public tracker', r.status === 200 && r.data.status === 'Created' && r.data.timeline.length >= 1);
+    r = await call('GET', `/api/track/${bookCode}`);
+    check('v1 tracker shows normalized drop-off details',
+      r.status === 200 && r.data.status === 'Created' && r.data.qr_payload === bookQr
+      && r.data.delivery_type === 'Hostel Counter Desk' && r.data.payment_mode === 'direct',
+      JSON.stringify(r.data));
     r = await call('GET', '/api/public/track/000000');
     check('tracker 404', r.status === 404);
 
@@ -163,6 +175,17 @@ function check(name, cond, extra = '') {
     check('student got notifications from trigger', r.data.some((n) => n.order_code === code && /Delivered/.test(n.title)));
     r = await call('GET', `/api/admin/orders/${code}`, null, A);
     check('admin detail has history with staff names', r.data.timeline.some((t) => t.changed_by === 'Delivery Staff'));
+
+    r = await call('POST', '/api/admin/orders/scan-qr', { qr_data: bookQr }, A);
+    check('QR scan delivers direct drop-off order',
+      r.status === 200 && (r.data.status === 'Delivered' || r.data.order?.status === 'Delivered'),
+      JSON.stringify(r.data));
+    r = await call('GET', `/api/admin/orders/${bookCode}`, null, A);
+    check('admin detail reflects completed handover & QR payload',
+      r.status === 200 && r.data.status === 'Delivered' && r.data.qr_code === bookQr
+      && r.data.delivery_option === 'Hostel Counter Desk' && r.data.payment_mode === 'direct'
+      && Array.isArray(r.data.deliveries) && r.data.deliveries.some((d) => d.status === 'Completed' && d.handover_point === 'Hostel Counter Desk'),
+      JSON.stringify(r.data));
 
     console.log('Revert refunds the wash cycle');
     r = await call('POST', '/api/orders', { items: [{ item_id: 14, quantity: 2 }] }, T);

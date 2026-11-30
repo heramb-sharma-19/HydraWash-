@@ -891,6 +891,8 @@ export default function AdminWorkspace({
                           </div>
                           <p className="text-[11px] font-mono text-[#A89F91] mt-1">
                             {String(selectedOrderDetail.order_date).slice(0, 16)}
+                            {selectedOrderDetail.delivery_option ? ` · ${selectedOrderDetail.delivery_option}` : ''}
+                            {selectedOrderDetail.payment_mode ? ` · ${selectedOrderDetail.payment_mode === 'direct' ? 'Direct UPI' : 'Subscription'}` : ''}
                             {selectedOrderDetail.remarks ? ` · ${selectedOrderDetail.remarks}` : ''}
                           </p>
                         </div>

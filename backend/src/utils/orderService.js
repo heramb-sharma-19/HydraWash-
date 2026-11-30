@@ -212,6 +212,33 @@ async function applySingleStatusTransition(conn, ord, targetStatus, staffId, cle
       );
     }
   }
+
+  if (targetStatus === 'Delivered') {
+    await conn.query(
+      `UPDATE delivery
+          SET status = 'Completed',
+              actual_time = COALESCE(actual_time, NOW()),
+              staff_id = COALESCE(staff_id, ?)
+        WHERE order_id = ? AND status = 'Scheduled'`,
+      [staffId || null, ord.order_id]
+    );
+    await conn.query(
+      `UPDATE payment
+          SET status = 'Success',
+              paid_at = COALESCE(paid_at, NOW())
+        WHERE order_id = ? AND status = 'Pending'`,
+      [ord.order_id]
+    );
+  } else if (targetStatus === 'Reverted') {
+    await conn.query(
+      "UPDATE delivery SET status = 'Cancelled' WHERE order_id = ? AND status = 'Scheduled'",
+      [ord.order_id]
+    );
+    await conn.query(
+      "UPDATE payment SET status = 'Refunded' WHERE order_id = ? AND status IN ('Pending','Success')",
+      [ord.order_id]
+    );
+  }
 }
 
 /**

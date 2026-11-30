@@ -103,6 +103,9 @@ router.get('/track/:id', async (req, res) => {
     const [[row]] = await db.query(
       `SELECT o.order_id,
               o.order_code,
+              o.qr_code,
+              o.delivery_option,
+              o.payment_mode,
               o.status,
               o.order_date,
               o.pickup_date,
@@ -110,7 +113,7 @@ router.get('/track/:id', async (req, res) => {
               o.total_count,
               o.total_amount,
               c.bag_id,
-              COALESCE(d.delivery_type, p.delivery_type, 'Counter Drop-off') AS delivery_type,
+              COALESCE(o.delivery_option, d.handover_point, d.delivery_type, p.delivery_type, 'Counter Drop-off') AS delivery_type,
               COALESCE(d.scheduled_time, p.scheduled_time, o.order_date) AS scheduled_time,
               sp.plan_name,
               cs.cycles_used,
@@ -149,11 +152,14 @@ router.get('/track/:id', async (req, res) => {
     return res.json({
       order_id: String(row.order_id),
       order_code: row.order_code,
+      qr_payload: row.qr_code || buildQrPayload(row.order_code, row.bag_id),
       bag_id: row.bag_id,
       status: row.status,
       total_count: row.total_count,
       total_amount: row.total_amount,
       delivery_type: row.delivery_type,
+      delivery_option: row.delivery_option,
+      payment_mode: row.payment_mode,
       order_date: row.order_date,
       pickup_date: row.scheduled_time,
       delivery_date: row.delivery_date,
@@ -274,18 +280,19 @@ router.post('/book', async (req, res) => {
 
     let orderId = null;
     let orderCode = null;
-    const cleanDeliveryType = String(delivery_type).trim();
-    const noteText = (remarks || notes || cleanDeliveryType)
-      ? `[${cleanDeliveryType}] ${remarks || notes || ''}`.trim().slice(0, 255)
-      : null;
+    let qrPayload = null;
+    const cleanDeliveryType = String(delivery_type).trim().slice(0, 60);
+    const noteRaw = String(remarks || notes || '').trim();
+    const noteText = noteRaw ? noteRaw.slice(0, 255) : null;
 
     for (let attempt = 0; attempt < 8; attempt++) {
       orderCode = String(crypto.randomInt(100000, 1000000));
+      qrPayload = buildQrPayload(orderCode, cust.bag_id);
       try {
         const [r] = await conn.query(
-          `INSERT INTO laundry_order (order_code, customer_id, subscription_id, pickup_date, remarks)
-           VALUES (?, ?, ?, CURDATE(), ?)`,
-          [orderCode, cust.customer_id, sub?.subscription_id || null, noteText]
+          `INSERT INTO laundry_order (order_code, qr_code, customer_id, subscription_id, pickup_date, delivery_option, payment_mode, remarks)
+           VALUES (?, ?, ?, ?, CURDATE(), ?, ?, ?)`,
+          [orderCode, qrPayload, cust.customer_id, sub?.subscription_id || null, cleanDeliveryType, payment_mode, noteText]
         );
         orderId = r.insertId;
         break;
@@ -305,18 +312,24 @@ router.post('/book', async (req, res) => {
       await conn.query('UPDATE customer_subscription SET cycles_used = cycles_used + 1 WHERE subscription_id = ?', [
         sub.subscription_id,
       ]);
+    } else if (payment_mode === 'direct') {
+      await conn.query(
+        `INSERT INTO payment (order_id, amount, mode, status, txn_ref)
+         VALUES (?, ?, 'UPI', 'Pending', ?)`,
+        [orderId, totalAmount, `HW-${orderCode}`]
+      );
     }
 
     await conn.query(
-      `INSERT INTO delivery (order_id, delivery_type, scheduled_time, status)
-       VALUES (?, 'Pickup', NOW(), 'Scheduled')`,
-      [orderId]
+      `INSERT INTO delivery (order_id, delivery_type, handover_point, scheduled_time, status)
+       VALUES (?, 'Pickup', ?, NOW(), 'Scheduled')`,
+      [orderId, cleanDeliveryType]
     );
 
     await conn.commit();
 
     const [[createdOrder]] = await db.query(
-      'SELECT order_id, order_code, status, total_count, total_amount FROM laundry_order WHERE order_id = ?',
+      'SELECT order_id, order_code, qr_code, delivery_option, payment_mode, status, total_count, total_amount FROM laundry_order WHERE order_id = ?',
       [orderId]
     );
 
@@ -328,11 +341,12 @@ router.post('/book', async (req, res) => {
       order_id: createdOrder.order_id,
       order_code: createdOrder.order_code,
       bag_id: cust.bag_id,
-      qr_payload: buildQrPayload(createdOrder.order_code, cust.bag_id),
+      qr_payload: createdOrder.qr_code || qrPayload,
       status: createdOrder.status,
       total_count: createdOrder.total_count,
       total_amount: createdOrder.total_amount,
-      delivery_type: cleanDeliveryType,
+      delivery_type: createdOrder.delivery_option || cleanDeliveryType,
+      payment_mode: createdOrder.payment_mode,
       plan_name: sub?.plan_name || null,
       wash_cycles: sub?.wash_cycles ?? null,
       cycles_left: cyclesLeftAfter,

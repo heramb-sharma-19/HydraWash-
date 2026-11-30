@@ -147,8 +147,11 @@ END$$
 DROP PROCEDURE IF EXISTS sp_order_details$$
 CREATE PROCEDURE sp_order_details(IN p_order_code CHAR(6))
 BEGIN
-  SELECT o.order_code, o.order_date, o.status, o.total_count, o.total_amount,
-         c.name AS customer, c.bag_id, r.residence_name
+  SELECT o.order_code,
+         COALESCE(o.qr_code, CONCAT('HYDRAWASH|', o.order_code, '|', c.bag_id)) AS qr_code,
+         o.order_date, o.delivery_option, o.payment_mode,
+         o.status, o.total_count, o.total_amount,
+         c.customer_id AS registered_id, c.name AS customer, c.bag_id, r.residence_name
     FROM laundry_order o
     JOIN customer  c ON c.customer_id  = o.customer_id
     JOIN residence r ON r.residence_id = c.residence_id
@@ -181,8 +184,10 @@ SELECT cs.customer_id, cs.subscription_id, sp.plan_name,
  WHERE cs.status = 'Active';
 
 CREATE OR REPLACE VIEW v_staff_queue AS
-SELECT o.order_code, o.order_date, o.status, o.total_count,
-       c.name AS customer, c.bag_id, c.room_number, ca.campus_name, r.residence_name
+SELECT o.order_code,
+       COALESCE(o.qr_code, CONCAT('HYDRAWASH|', o.order_code, '|', c.bag_id)) AS qr_code,
+       o.order_date, o.delivery_option, o.payment_mode, o.status, o.total_count,
+       c.customer_id AS registered_id, c.name AS customer, c.bag_id, c.room_number, ca.campus_name, r.residence_name
   FROM laundry_order o
   JOIN customer  c  ON c.customer_id  = o.customer_id
   JOIN residence r  ON r.residence_id = c.residence_id
@@ -209,20 +214,26 @@ SELECT oi.order_item_id, oi.order_id, o.order_code,
   JOIN service       s ON s.service_id = oi.service_id;
 
 CREATE OR REPLACE VIEW v_order_summary AS
-SELECT o.order_id, o.order_code, o.customer_id, c.name AS customer_name, c.bag_id,
-       c.email AS customer_email, c.phone AS customer_phone, c.room_number,
+SELECT o.order_id, o.order_code,
+       COALESCE(o.qr_code, CONCAT('HYDRAWASH|', o.order_code, '|', c.bag_id)) AS qr_code,
+       o.customer_id, c.name AS customer_name, c.bag_id,
+       c.email AS customer_email, c.phone AS customer_phone, c.roll_number, c.room_number,
        CONCAT(ca.campus_name, ' - ', r.residence_name) AS customer_residence,
-       o.order_date, o.status AS order_status, o.total_count, o.total_amount, o.updated_at
+       o.order_date, o.delivery_option, o.payment_mode,
+       o.status AS order_status, o.total_count, o.total_amount, o.remarks, o.updated_at
   FROM laundry_order o
   JOIN customer  c  ON c.customer_id  = o.customer_id
   JOIN residence r  ON r.residence_id = c.residence_id
   JOIN campus    ca ON ca.campus_id   = r.campus_id;
 
 CREATE OR REPLACE VIEW v_order_tracking AS
-SELECT o.order_id, o.order_code, o.status AS order_status,
+SELECT o.order_id, o.order_code,
+       COALESCE(o.qr_code, CONCAT('HYDRAWASH|', o.order_code, '|', c.bag_id)) AS qr_code,
+       o.delivery_option, o.payment_mode, o.status AS order_status,
        c.name AS customer_name, c.bag_id,
        CONCAT(ca.campus_name, ' - ', r.residence_name) AS residence,
-       p.status AS pickup_status, p.scheduled_time AS pickup_scheduled_time, p.actual_time AS pickup_actual_time,
+       p.status AS pickup_status, p.handover_point,
+       p.scheduled_time AS pickup_scheduled_time, p.actual_time AS pickup_actual_time,
        d.status AS delivery_status, d.scheduled_time AS delivery_scheduled_time, d.actual_time AS delivery_actual_time,
        o.updated_at AS last_updated
   FROM laundry_order o

@@ -41,7 +41,8 @@ router.get('/', asyncHandler(async (req, res) => {
 // GET /api/orders/:code -> "View" button
 router.get('/:code', asyncHandler(async (req, res) => {
   const [[order]] = await db.query(
-    `SELECT o.order_id, o.order_code, o.order_date, o.pickup_date, o.delivery_date, o.status,
+    `SELECT o.order_id, o.order_code, o.qr_code, o.delivery_option, o.payment_mode,
+            o.order_date, o.pickup_date, o.delivery_date, o.status,
             o.total_count, o.total_amount, o.remarks, c.bag_id
        FROM laundry_order o
        JOIN customer c ON c.customer_id = o.customer_id
@@ -58,13 +59,13 @@ router.get('/:code', asyncHandler(async (req, res) => {
     `SELECT new_status AS status, note, changed_at FROM order_status_history
       WHERE order_id = ? ORDER BY history_id`, [order.order_id]);
   const [deliveries] = await db.query(
-    `SELECT delivery_type, scheduled_time, actual_time, status FROM delivery
+    `SELECT delivery_type, handover_point, scheduled_time, actual_time, status FROM delivery
       WHERE order_id = ? ORDER BY scheduled_time`, [order.order_id]);
 
   delete order.order_id;
   res.json({
     ...order,
-    qr_payload: buildQrPayload(order.order_code, order.bag_id),
+    qr_payload: order.qr_code || buildQrPayload(order.order_code, order.bag_id),
     items,
     timeline,
     deliveries,
@@ -86,8 +87,10 @@ router.post('/', asyncHandler(async (req, res) => {
 
     // 1. Lock the student's active plan row so two orders can't both use the last cycle
     const [[sub]] = await conn.query(
-      `SELECT cs.subscription_id, cs.cycles_used, sp.wash_cycles
-         FROM customer_subscription cs JOIN subscription_plan sp ON sp.plan_id = cs.plan_id
+      `SELECT cs.subscription_id, cs.cycles_used, sp.wash_cycles, c.bag_id
+         FROM customer_subscription cs
+         JOIN subscription_plan sp ON sp.plan_id = cs.plan_id
+         JOIN customer c ON c.customer_id = cs.customer_id
         WHERE cs.customer_id = ? AND cs.status = 'Active' AND CURDATE() BETWEEN cs.start_date AND cs.end_date
         ORDER BY cs.end_date LIMIT 1 FOR UPDATE`, [req.user.id]);
     if (!sub) throw new HttpError(403, 'No active plan. Please buy a plan first.');
@@ -103,23 +106,32 @@ router.post('/', asyncHandler(async (req, res) => {
     });
 
     // 3. Insert the order (retry if the random 6-digit code collides)
-    let orderId, orderCode;
+    const deliveryOption = req.body.delivery_type ? String(req.body.delivery_type).slice(0, 60) : 'Hostel Counter Desk';
+    let orderId, orderCode, qrCode;
     for (let attempt = 0; attempt < 8; attempt++) {
       orderCode = String(crypto.randomInt(100000, 1000000));
+      qrCode = buildQrPayload(orderCode, sub.bag_id);
       try {
         const [r] = await conn.query(
-          `INSERT INTO laundry_order (order_code, customer_id, subscription_id, pickup_date, remarks)
-           VALUES (?, ?, ?, ?, ?)`,
-          [orderCode, req.user.id, sub.subscription_id, pickup_date || null, remarks ? String(remarks).slice(0, 255) : null]);
+          `INSERT INTO laundry_order
+             (order_code, qr_code, customer_id, subscription_id, pickup_date, delivery_option, payment_mode, remarks)
+           VALUES (?, ?, ?, ?, ?, ?, 'subscription', ?)`,
+          [orderCode, qrCode, req.user.id, sub.subscription_id, pickup_date || null, deliveryOption,
+           remarks ? String(remarks).slice(0, 255) : null]);
         orderId = r.insertId;
         break;
       } catch (err) { if (err.code !== 'ER_DUP_ENTRY') throw err; }
     }
     if (!orderId) throw new HttpError(500, 'Could not generate an order code, try again');
 
-    // 4. Insert priced order items, update order totals, and ensure initial history row
+    // 4. Insert priced order items, update order totals, initial history, and pickup delivery row
     await insertOrderItemsAndSyncTotals(conn, orderId, lines, totalCount, totalAmount);
     await ensureInitialOrderHistory(conn, orderId, 'Created', 'Order created');
+    await conn.query(
+      `INSERT INTO delivery (order_id, delivery_type, handover_point, scheduled_time, status)
+       VALUES (?, 'Pickup', ?, ?, 'Scheduled')`,
+      [orderId, deliveryOption, pickup_date ? `${pickup_date} 10:00:00` : new Date()]
+    );
 
     // 5. Use one wash cycle
     await conn.query('UPDATE customer_subscription SET cycles_used = cycles_used + 1 WHERE subscription_id = ?',
@@ -128,8 +140,9 @@ router.post('/', asyncHandler(async (req, res) => {
     await conn.commit();
 
     const [[created]] = await db.query(
-      'SELECT order_code, order_date, status, total_count FROM laundry_order WHERE order_id = ?', [orderId]);
-    res.status(201).json(created);
+      'SELECT order_code, qr_code, delivery_option, payment_mode, order_date, status, total_count FROM laundry_order WHERE order_id = ?',
+      [orderId]);
+    res.status(201).json({ ...created, qr_payload: created.qr_code });
   } catch (err) {
     await conn.rollback();           // nothing is half-saved
     throw err;

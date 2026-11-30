@@ -88,19 +88,6 @@ CREATE TABLE IF NOT EXISTS customer_subscription (
   INDEX idx_sub_customer (customer_id, status)
 ) ENGINE=InnoDB;
 
-CREATE TABLE IF NOT EXISTS payment (
-  payment_id      INT AUTO_INCREMENT PRIMARY KEY,
-  subscription_id INT NOT NULL,
-  amount          DECIMAL(10,2) NOT NULL,
-  mode            ENUM('UPI','Card','NetBanking','Cash') NOT NULL,
-  status          ENUM('Pending','Success','Failed','Refunded') NOT NULL DEFAULT 'Pending',
-  txn_ref         VARCHAR(60) NULL,
-  paid_at         DATETIME NULL,
-  CONSTRAINT fk_payment_sub
-    FOREIGN KEY (subscription_id) REFERENCES customer_subscription(subscription_id)
-    ON DELETE CASCADE ON UPDATE CASCADE
-) ENGINE=InnoDB;
-
 -- ---------- 4. SERVICE & ITEM CATALOGUE ------------------------------------
 CREATE TABLE IF NOT EXISTS service (
   service_id     INT AUTO_INCREMENT PRIMARY KEY,
@@ -118,18 +105,21 @@ CREATE TABLE IF NOT EXISTS item (
   is_active BOOLEAN NOT NULL DEFAULT TRUE
 ) ENGINE=InnoDB;
 
--- ---------- 5. ORDERS, LINE ITEMS, AUDIT HISTORY & DELIVERIES --------------
+-- ---------- 5. ORDERS, LINE ITEMS, AUDIT HISTORY, DELIVERIES & PAYMENTS ----
 CREATE TABLE IF NOT EXISTS laundry_order (
   order_id        INT AUTO_INCREMENT PRIMARY KEY,
   order_code      CHAR(6) NOT NULL UNIQUE,
+  qr_code         VARCHAR(64) NULL,
   customer_id     INT NOT NULL,
   subscription_id INT NULL,
   order_date      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   pickup_date     DATE NULL,
   delivery_date   DATE NULL,
+  delivery_option VARCHAR(60) NULL,
   status          ENUM('Created','Pending','Accepted','Reverted','Ready','Delivered') NOT NULL DEFAULT 'Created',
   total_count     INT NOT NULL DEFAULT 0,
   total_amount    DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  payment_mode    ENUM('subscription','direct') NOT NULL DEFAULT 'subscription',
   remarks         VARCHAR(255) NULL,
   updated_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   CONSTRAINT fk_order_customer
@@ -139,7 +129,26 @@ CREATE TABLE IF NOT EXISTS laundry_order (
     FOREIGN KEY (subscription_id) REFERENCES customer_subscription(subscription_id)
     ON DELETE SET NULL ON UPDATE CASCADE,
   INDEX idx_order_customer (customer_id, status, order_date),
-  INDEX idx_order_status   (status, order_date)
+  INDEX idx_order_status   (status, order_date),
+  INDEX idx_order_qr       (qr_code)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS payment (
+  payment_id      INT AUTO_INCREMENT PRIMARY KEY,
+  subscription_id INT NULL,
+  order_id        INT NULL,
+  amount          DECIMAL(10,2) NOT NULL,
+  mode            ENUM('UPI','Card','NetBanking','Cash') NOT NULL,
+  status          ENUM('Pending','Success','Failed','Refunded') NOT NULL DEFAULT 'Pending',
+  txn_ref         VARCHAR(60) NULL,
+  paid_at         DATETIME NULL,
+  CONSTRAINT fk_payment_sub
+    FOREIGN KEY (subscription_id) REFERENCES customer_subscription(subscription_id)
+    ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT fk_payment_order
+    FOREIGN KEY (order_id) REFERENCES laundry_order(order_id)
+    ON DELETE CASCADE ON UPDATE CASCADE,
+  INDEX idx_payment_order (order_id, status)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS order_item (
@@ -183,6 +192,7 @@ CREATE TABLE IF NOT EXISTS delivery (
   order_id       INT NOT NULL,
   staff_id       INT NULL,
   delivery_type  ENUM('Pickup','Delivery') NOT NULL,
+  handover_point VARCHAR(60) NULL,
   scheduled_time DATETIME NOT NULL,
   actual_time    DATETIME NULL,
   status         ENUM('Scheduled','Completed','Missed','Cancelled') NOT NULL DEFAULT 'Scheduled',
@@ -276,9 +286,13 @@ SELECT cs.customer_id,
 
 CREATE OR REPLACE VIEW v_staff_queue AS
 SELECT o.order_code,
+       COALESCE(o.qr_code, CONCAT('HYDRAWASH|', o.order_code, '|', c.bag_id)) AS qr_code,
        o.order_date,
+       o.delivery_option,
+       o.payment_mode,
        o.status,
        o.total_count,
+       c.customer_id AS registered_id,
        c.name AS customer,
        c.bag_id,
        c.room_number,
@@ -319,17 +333,22 @@ SELECT oi.order_item_id,
 CREATE OR REPLACE VIEW v_order_summary AS
 SELECT o.order_id,
        o.order_code,
+       COALESCE(o.qr_code, CONCAT('HYDRAWASH|', o.order_code, '|', c.bag_id)) AS qr_code,
        o.customer_id,
        c.name AS customer_name,
        c.bag_id,
        c.email AS customer_email,
        c.phone AS customer_phone,
+       c.roll_number,
        c.room_number,
        CONCAT(ca.campus_name, ' - ', r.residence_name) AS customer_residence,
        o.order_date,
+       o.delivery_option,
+       o.payment_mode,
        o.status AS order_status,
        o.total_count,
        o.total_amount,
+       o.remarks,
        o.updated_at
   FROM laundry_order o
   JOIN customer  c  ON c.customer_id  = o.customer_id
@@ -339,11 +358,15 @@ SELECT o.order_id,
 CREATE OR REPLACE VIEW v_order_tracking AS
 SELECT o.order_id,
        o.order_code,
+       COALESCE(o.qr_code, CONCAT('HYDRAWASH|', o.order_code, '|', c.bag_id)) AS qr_code,
+       o.delivery_option,
+       o.payment_mode,
        o.status AS order_status,
        c.name AS customer_name,
        c.bag_id,
        CONCAT(ca.campus_name, ' - ', r.residence_name) AS residence,
        p.status AS pickup_status,
+       p.handover_point,
        p.scheduled_time AS pickup_scheduled_time,
        p.actual_time AS pickup_actual_time,
        d.status AS delivery_status,
