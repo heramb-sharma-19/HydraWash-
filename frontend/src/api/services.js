@@ -73,7 +73,7 @@ export function setStaffAuthToken(token, staffInfo = null) {
   }
 }
 
-async function apiRequest(path, { method = 'GET', body, auth = false, timeout = 8000 } = {}) {
+async function apiRequest(path, { method = 'GET', body, auth = false, timeout = 25000 } = {}) {
   const headers = { 'Content-Type': 'application/json' };
   const token = auth === 'staff'
     ? getStaffAuthToken()

@@ -142,6 +142,8 @@ export default function HeroFactory({ stats = null, onRefreshStats }) {
 
   // Catalogue state loaded from backend /api/meta/*
   const [itemsCatalog, setItemsCatalog] = useState([])
+  const [itemsLoading, setItemsLoading] = useState(false)
+  const [itemsError, setItemsError] = useState(null)
 
   // Complaint form state (no prefilled dropdown values)
   const [complaintForm, setComplaintForm] = useState(EMPTY_COMPLAINT_FORM)
@@ -211,15 +213,34 @@ export default function HeroFactory({ stats = null, onRefreshStats }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadCustomerPortalData])
 
+  const loadItemsCatalog = useCallback(async () => {
+    setItemsLoading(true)
+    setItemsError(null)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const rows = await fetchMetaItems()
+        if (Array.isArray(rows) && rows.length > 0) {
+          setItemsCatalog(rows)
+          setItemsLoading(false)
+          return
+        }
+        if (attempt === 1) {
+          setItemsError('No active garments available in catalog.')
+        }
+      } catch (err) {
+        if (attempt === 1) {
+          setItemsError(err?.message || 'Unable to load garment items.')
+        } else {
+          await new Promise((resolve) => setTimeout(resolve, 600))
+        }
+      }
+    }
+    setItemsLoading(false)
+  }, [])
+
   useEffect(() => {
     loadSession()
-    fetchMetaItems()
-      .then((rows) => {
-        if (Array.isArray(rows) && rows.length) {
-          setItemsCatalog(rows)
-        }
-      })
-      .catch(() => {})
+    loadItemsCatalog()
 
     const onStorageSync = (e) => {
       if (e.key === 'hydrawash_token' || e.key === null) {
@@ -228,7 +249,7 @@ export default function HeroFactory({ stats = null, onRefreshStats }) {
     }
     window.addEventListener('storage', onStorageSync)
     return () => window.removeEventListener('storage', onStorageSync)
-  }, [loadSession])
+  }, [loadSession, loadItemsCatalog])
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 20)
@@ -302,6 +323,13 @@ export default function HeroFactory({ stats = null, onRefreshStats }) {
       window.removeEventListener('keydown', onKeyDown)
       document.body.style.overflow = ''
     }
+  }, [activeModal])
+
+  useEffect(() => {
+    if (activeModal === 'book' && itemsCatalog.length === 0) {
+      loadItemsCatalog()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeModal])
 
   function resetAllUserForms() {
@@ -2019,20 +2047,38 @@ export default function HeroFactory({ stats = null, onRefreshStats }) {
 
                           <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
                             <div className="sm:col-span-6">
-                              <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                                Garment Item *
-                              </label>
+                              <div className="flex items-center justify-between mb-1.5">
+                                <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70">
+                                  Garment Item *
+                                </label>
+                                {itemsError && itemsCatalog.length === 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={loadItemsCatalog}
+                                    className="text-[10px] font-mono text-[#FF7A1A] hover:underline cursor-pointer"
+                                  >
+                                    Retry
+                                  </button>
+                                )}
+                              </div>
                               <select
                                 required={bookForm.basket.length === 0}
                                 value={bookForm.itemId}
+                                disabled={itemsLoading && itemsCatalog.length === 0}
                                 onChange={(e) => setBookForm({ ...bookForm, itemId: Number(e.target.value) })}
                                 className={`w-full px-3 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer ${
-                                  bookForm.itemId ? 'text-[#F4F1EA]' : 'text-[#DCD2C4]/50'
+                                  bookForm.itemId ? 'text-[#F4F1EA]' : 'text-[#DCD2C4]/70'
                                 }`}
                               >
-                                <option value="" disabled>Select garment item</option>
+                                <option value="" disabled className="bg-[#141416] text-[#A89F91]">
+                                  {itemsLoading && itemsCatalog.length === 0
+                                    ? 'Loading garments...'
+                                    : itemsCatalog.length === 0
+                                      ? 'No garments loaded — tap Retry'
+                                      : 'Select garment item'}
+                                </option>
                                 {itemsCatalog.map((it) => (
-                                  <option key={it.item_id} value={it.item_id}>
+                                  <option key={it.item_id} value={it.item_id} className="bg-[#141416] text-[#F4F1EA]">
                                     {it.item_name} ({it.category})
                                   </option>
                                 ))}

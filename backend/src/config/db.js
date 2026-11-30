@@ -112,51 +112,86 @@ async function hasColumn(conn, schemaName, tableName, columnName) {
 }
 
 async function ensureNormalizedColumnsAndData(conn, activeDb) {
-  // Customer room number
-  if (!(await hasColumn(conn, activeDb, 'customer', 'room_number'))) {
-    await conn.query('ALTER TABLE customer ADD COLUMN room_number VARCHAR(30) NULL AFTER roll_number');
-  }
-
-  // laundry_order structured columns (qr_code, delivery_option, payment_mode)
-  if (!(await hasColumn(conn, activeDb, 'laundry_order', 'qr_code'))) {
-    await conn.query('ALTER TABLE laundry_order ADD COLUMN qr_code VARCHAR(64) NULL AFTER order_code');
-    await conn.query('CREATE INDEX idx_order_qr ON laundry_order (qr_code)').catch(() => {});
-  }
-  if (!(await hasColumn(conn, activeDb, 'laundry_order', 'delivery_option'))) {
-    await conn.query('ALTER TABLE laundry_order ADD COLUMN delivery_option VARCHAR(60) NULL AFTER delivery_date');
-  }
-  if (!(await hasColumn(conn, activeDb, 'laundry_order', 'payment_mode'))) {
-    await conn.query(
-      "ALTER TABLE laundry_order ADD COLUMN payment_mode ENUM('subscription','direct') NOT NULL DEFAULT 'subscription' AFTER total_amount"
-    );
-  }
-
-  // delivery.handover_point
-  if (!(await hasColumn(conn, activeDb, 'delivery', 'handover_point'))) {
-    await conn.query('ALTER TABLE delivery ADD COLUMN handover_point VARCHAR(60) NULL AFTER delivery_type');
-  }
-
-  // payment: support both subscription_id and order_id payments cleanly
-  const [paySubNull] = await conn.query(
-    `SELECT IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS
-      WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'payment' AND COLUMN_NAME = 'subscription_id'`,
+  const [[colMeta]] = await conn.query(
+    `SELECT COUNT(*) AS cnt
+       FROM INFORMATION_SCHEMA.COLUMNS
+      WHERE TABLE_SCHEMA = ?
+        AND (
+          (TABLE_NAME = 'customer' AND COLUMN_NAME = 'room_number')
+          OR (TABLE_NAME = 'laundry_order' AND COLUMN_NAME IN ('qr_code', 'delivery_option', 'payment_mode'))
+          OR (TABLE_NAME = 'delivery' AND COLUMN_NAME = 'handover_point')
+          OR (TABLE_NAME = 'payment' AND COLUMN_NAME = 'order_id')
+          OR (TABLE_NAME = 'payment' AND COLUMN_NAME = 'subscription_id' AND IS_NULLABLE = 'YES')
+        )`,
     [activeDb]
   );
-  if (paySubNull[0]?.IS_NULLABLE === 'NO') {
-    await conn.query('ALTER TABLE payment MODIFY COLUMN subscription_id INT NULL').catch(async () => {
-      await conn.query('ALTER TABLE payment DROP FOREIGN KEY fk_payment_sub').catch(() => {});
-      await conn.query('ALTER TABLE payment MODIFY COLUMN subscription_id INT NULL');
+
+  if (Number(colMeta?.cnt || 0) < 7) {
+    // Customer room number
+    if (!(await hasColumn(conn, activeDb, 'customer', 'room_number'))) {
+      await conn.query('ALTER TABLE customer ADD COLUMN room_number VARCHAR(30) NULL AFTER roll_number');
+    }
+
+    // laundry_order structured columns (qr_code, delivery_option, payment_mode)
+    if (!(await hasColumn(conn, activeDb, 'laundry_order', 'qr_code'))) {
+      await conn.query('ALTER TABLE laundry_order ADD COLUMN qr_code VARCHAR(64) NULL AFTER order_code');
+      await conn.query('CREATE INDEX idx_order_qr ON laundry_order (qr_code)').catch(() => {});
+    }
+    if (!(await hasColumn(conn, activeDb, 'laundry_order', 'delivery_option'))) {
+      await conn.query('ALTER TABLE laundry_order ADD COLUMN delivery_option VARCHAR(60) NULL AFTER delivery_date');
+    }
+    if (!(await hasColumn(conn, activeDb, 'laundry_order', 'payment_mode'))) {
       await conn.query(
-        'ALTER TABLE payment ADD CONSTRAINT fk_payment_sub FOREIGN KEY (subscription_id) REFERENCES customer_subscription(subscription_id) ON DELETE CASCADE ON UPDATE CASCADE'
+        "ALTER TABLE laundry_order ADD COLUMN payment_mode ENUM('subscription','direct') NOT NULL DEFAULT 'subscription' AFTER total_amount"
+      );
+    }
+
+    // delivery.handover_point
+    if (!(await hasColumn(conn, activeDb, 'delivery', 'handover_point'))) {
+      await conn.query('ALTER TABLE delivery ADD COLUMN handover_point VARCHAR(60) NULL AFTER delivery_type');
+    }
+
+    // payment: support both subscription_id and order_id payments cleanly
+    const [paySubNull] = await conn.query(
+      `SELECT IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'payment' AND COLUMN_NAME = 'subscription_id'`,
+      [activeDb]
+    );
+    if (paySubNull[0]?.IS_NULLABLE === 'NO') {
+      await conn.query('ALTER TABLE payment MODIFY COLUMN subscription_id INT NULL').catch(async () => {
+        await conn.query('ALTER TABLE payment DROP FOREIGN KEY fk_payment_sub').catch(() => {});
+        await conn.query('ALTER TABLE payment MODIFY COLUMN subscription_id INT NULL');
+        await conn.query(
+          'ALTER TABLE payment ADD CONSTRAINT fk_payment_sub FOREIGN KEY (subscription_id) REFERENCES customer_subscription(subscription_id) ON DELETE CASCADE ON UPDATE CASCADE'
+        ).catch(() => {});
+      });
+    }
+    if (!(await hasColumn(conn, activeDb, 'payment', 'order_id'))) {
+      await conn.query('ALTER TABLE payment ADD COLUMN order_id INT NULL AFTER subscription_id');
+      await conn.query('CREATE INDEX idx_payment_order ON payment (order_id, status)').catch(() => {});
+      await conn.query(
+        'ALTER TABLE payment ADD CONSTRAINT fk_payment_order FOREIGN KEY (order_id) REFERENCES laundry_order(order_id) ON DELETE CASCADE ON UPDATE CASCADE'
       ).catch(() => {});
-    });
+    }
   }
-  if (!(await hasColumn(conn, activeDb, 'payment', 'order_id'))) {
-    await conn.query('ALTER TABLE payment ADD COLUMN order_id INT NULL AFTER subscription_id');
-    await conn.query('CREATE INDEX idx_payment_order ON payment (order_id, status)').catch(() => {});
-    await conn.query(
-      'ALTER TABLE payment ADD CONSTRAINT fk_payment_order FOREIGN KEY (order_id) REFERENCES laundry_order(order_id) ON DELETE CASCADE ON UPDATE CASCADE'
-    ).catch(() => {});
+
+  // Fast single check before running backfill UPDATEs
+  const [[needsBackfill]] = await conn.query(`
+    SELECT
+      (SELECT COUNT(*) FROM laundry_order
+        WHERE qr_code IS NULL OR qr_code = ''
+           OR (delivery_option IS NULL AND remarks LIKE '[%]%')
+           OR (subscription_id IS NULL AND payment_mode <> 'direct')) +
+      (SELECT COUNT(*) FROM delivery d
+         JOIN laundry_order o ON o.order_id = d.order_id
+        WHERE (d.handover_point IS NULL AND o.delivery_option IS NOT NULL)
+           OR (o.status = 'Delivered' AND d.status = 'Scheduled')
+           OR (d.status = 'Completed' AND d.staff_id IS NULL
+               AND EXISTS (SELECT 1 FROM order_status_history h WHERE h.order_id = o.order_id AND h.new_status = 'Delivered' AND h.changed_by IS NOT NULL))) AS pending_rows
+  `);
+
+  if (!Number(needsBackfill?.pending_rows || 0)) {
+    return;
   }
 
   // Arrange any legacy un-backfilled rows into the proper structured columns
@@ -233,7 +268,7 @@ async function ensureDatabaseSynced() {
       password: DB_CFG.password,
       ssl: DB_CFG.ssl,
       charset: 'utf8mb4',
-      connectTimeout: 8000,
+      connectTimeout: 20000,
       multipleStatements: true,
     });
 
@@ -269,15 +304,20 @@ async function ensureDatabaseSynced() {
       // 2. Ensure normalized columns & backfill structured row values
       await ensureNormalizedColumnsAndData(conn, activeDb);
 
-      // 3. Ensure up-to-date Workbench / API views exist (works on both MySQL 8 and triggerless clouds)
-      const hasQrViewCol = await hasColumn(conn, activeDb, 'v_order_summary', 'qr_code');
-      const hasDeliveryViewCol = await hasColumn(conn, activeDb, 'v_order_summary', 'delivery_option');
-      const [itemView] = await conn.query(
-        `SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.VIEWS
-          WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'v_order_item_details'`,
-        [activeDb]
+      // 3 & 5. Single-query check for views and reference catalogue completeness
+      const [[state]] = await conn.query(
+        `SELECT
+           (SELECT COUNT(*) FROM INFORMATION_SCHEMA.VIEWS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'v_order_item_details') AS item_view_cnt,
+           (SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'v_order_summary' AND COLUMN_NAME IN ('qr_code', 'delivery_option')) AS view_cols_cnt,
+           (SELECT COUNT(*) FROM campus) AS campus_cnt,
+           (SELECT COUNT(*) FROM item WHERE is_active = TRUE) AS item_cnt,
+           (SELECT COUNT(*) FROM subscription_plan WHERE plan_name IN ('Student — 30 cycles per year', 'Staff — Free (Unlimited cycles)')) AS plan_cnt,
+           (SELECT COUNT(*) FROM staff) AS staff_cnt,
+           (SELECT COUNT(*) FROM staff WHERE email = 'abc@example.com') AS custom_admin_cnt`,
+        [activeDb, activeDb]
       );
-      if (!hasQrViewCol || !hasDeliveryViewCol || !itemView[0]?.cnt) {
+
+      if (Number(state?.view_cols_cnt || 0) < 2 || !Number(state?.item_view_cnt || 0)) {
         await runSqlFile(conn, path.resolve(__dirname, '../../sql/schema.sql'), {
           skipUseDatabase: true,
           skipDropDatabase: true,
@@ -301,13 +341,13 @@ async function ensureDatabaseSynced() {
       }
 
       // 5. Non-destructively ensure authentic reference catalogues & admin account exist (INSERT IGNORE only)
-      const [campusRows] = await conn.query('SELECT COUNT(*) AS cnt FROM campus');
-      const [planRows] = await conn.query(
-        "SELECT COUNT(*) AS cnt FROM subscription_plan WHERE plan_name IN ('Student — 30 cycles per year', 'Staff — Free (Unlimited cycles)')"
-      );
-      const [staffRows] = await conn.query('SELECT COUNT(*) AS cnt FROM staff');
-      const [customAdminRows] = await conn.query("SELECT COUNT(*) AS cnt FROM staff WHERE email = 'abc@example.com'");
-      if (!campusRows[0]?.cnt || Number(planRows[0]?.cnt) < 2 || !staffRows[0]?.cnt || !customAdminRows[0]?.cnt) {
+      if (
+        !Number(state?.campus_cnt || 0) ||
+        !Number(state?.item_cnt || 0) ||
+        Number(state?.plan_cnt || 0) < 2 ||
+        !Number(state?.staff_cnt || 0) ||
+        !Number(state?.custom_admin_cnt || 0)
+      ) {
         await runSqlFile(conn, path.resolve(__dirname, '../../sql/seed.sql'), {
           skipUseDatabase: true,
         });
