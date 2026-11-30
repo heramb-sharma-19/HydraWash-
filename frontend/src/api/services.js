@@ -138,10 +138,6 @@ export function fetchMetaPlans() {
   return apiRequest('/api/meta/plans');
 }
 
-export function registerStudent(payload) {
-  return apiRequest('/api/register', { method: 'POST', body: payload });
-}
-
 export function loginStudent(payload) {
   return apiRequest('/api/auth/login', { method: 'POST', body: payload });
 }
@@ -235,6 +231,21 @@ export function fetchAdminCustomers({ q = '', page = 1, limit = 50 } = {}) {
   const params = new URLSearchParams({ page: String(page), limit: String(limit) });
   if (q) params.set('q', q);
   return apiRequest(`/api/admin/customers?${params.toString()}`, { auth: 'staff' });
+}
+
+export function createAdminCustomer(payload) {
+  return apiRequest('/api/admin/customers', {
+    method: 'POST',
+    body: payload,
+    auth: 'staff',
+  });
+}
+
+export function deleteAdminCustomer(customerId) {
+  return apiRequest(`/api/admin/customers/${encodeURIComponent(customerId)}`, {
+    method: 'DELETE',
+    auth: 'staff',
+  });
 }
 
 export function fetchAdminComplaints() {

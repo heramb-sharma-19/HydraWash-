@@ -6,11 +6,10 @@
 
 const crypto = require('crypto');
 const express = require('express');
-const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const db = require('../config/db');
-const { sign } = require('../middleware/auth');
-const { isUniversityEmail, isPhone } = require('../utils/helpers');
+const { sign, requireAuth } = require('../middleware/auth');
+const { registerCustomerAccount } = require('../utils/customerService');
 const {
   buildOrderLines,
   insertOrderItemsAndSyncTotals,
@@ -30,66 +29,6 @@ function getAuthenticatedCustomerId(req) {
   } catch {
     return null;
   }
-}
-
-async function resolveResidenceId(conn, campusName, residenceName) {
-  const cName = String(campusName || '').trim();
-  const rName = String(residenceName || '').trim();
-
-  let [[campus]] = await conn.query('SELECT campus_id FROM campus WHERE campus_name = ? LIMIT 1', [cName]);
-  if (!campus) {
-    await conn.query('INSERT IGNORE INTO campus (campus_name) VALUES (?)', [cName]);
-    [[campus]] = await conn.query('SELECT campus_id FROM campus WHERE campus_name = ? LIMIT 1', [cName]);
-  }
-
-  let [[res]] = await conn.query(
-    'SELECT residence_id FROM residence WHERE campus_id = ? AND residence_name = ? LIMIT 1',
-    [campus.campus_id, rName]
-  );
-  if (!res) {
-    await conn.query(
-      'INSERT IGNORE INTO residence (campus_id, residence_name) VALUES (?, ?)',
-      [campus.campus_id, rName]
-    );
-    [[res]] = await conn.query(
-      'SELECT residence_id FROM residence WHERE campus_id = ? AND residence_name = ? LIMIT 1',
-      [campus.campus_id, rName]
-    );
-  }
-  return res.residence_id;
-}
-
-async function resolvePlan(conn, planNameOrId) {
-  if (Number.isInteger(Number(planNameOrId)) && Number(planNameOrId) > 0) {
-    const [[byId]] = await conn.query('SELECT * FROM subscription_plan WHERE plan_id = ? LIMIT 1', [
-      Number(planNameOrId),
-    ]);
-    if (byId) return byId;
-  }
-  const name = String(planNameOrId || '').trim();
-  if (!name) return null;
-
-  const [[exact]] = await conn.query('SELECT * FROM subscription_plan WHERE plan_name = ? LIMIT 1', [name]);
-  if (exact) return exact;
-
-  if (/^staff/i.test(name)) {
-    const [[staffPlan]] = await conn.query("SELECT * FROM subscription_plan WHERE plan_name LIKE 'Staff%' LIMIT 1");
-    if (staffPlan) return staffPlan;
-  }
-  if (/^student/i.test(name)) {
-    const [[studentPlan]] = await conn.query("SELECT * FROM subscription_plan WHERE plan_name LIKE 'Student%' LIMIT 1");
-    if (studentPlan) return studentPlan;
-  }
-  return null;
-}
-
-async function generateUniqueBagId(conn) {
-  for (let i = 0; i < 8; i++) {
-    const candidate = `BAG-${crypto.randomInt(1000, 10000)}`;
-    const [[existing]] = await conn.query('SELECT customer_id FROM customer WHERE bag_id = ? LIMIT 1', [candidate]);
-    if (!existing) return candidate;
-  }
-  return `BAG-${Date.now().toString().slice(-6)}`;
 }
 
 // ── GET /api/services ─────────────────────────────────────────────────────────
@@ -231,86 +170,24 @@ router.get('/track/:id', async (req, res) => {
 });
 
 // ── POST /api/register ────────────────────────────────────────────────────────
-// University-email signup persisted to MySQL + returns real JWT session token
-router.post('/register', async (req, res) => {
-  const { name, email, phone, password, roll_number, room_number, campus_name, residence_name, plan, plan_id } = req.body;
-  const targetName = String(name || '').trim();
-  const targetEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
-  const targetPhone = String(phone || '').trim();
-  const targetPassword = String(password || '');
-  const targetCampus = String(campus_name || '').trim();
-  const targetResidence = String(residence_name || '').trim();
-  const targetRoll = roll_number ? String(roll_number).trim() : null;
-  const targetRoom = room_number ? String(room_number).trim() : null;
-  const targetPlan = plan_id || plan;
-
-  if (!targetName || !targetEmail || !targetPhone || !targetPassword || !targetCampus || !targetResidence || !String(targetPlan || '').trim()) {
-    return res.status(400).json({
-      error: 'Full name, university email, phone, password, campus, residence, and subscription plan are required.',
-    });
-  }
-  if (!isUniversityEmail(targetEmail)) {
-    return res.status(400).json({
-      error: 'Only official university email addresses (e.g., .edu, .edu.in, .ac.in) are permitted.',
-    });
-  }
-  if (!isPhone(targetPhone)) {
-    return res.status(400).json({ error: 'Please enter a valid 7–15 digit phone number.' });
-  }
-  if (targetPassword.length < 8) {
-    return res.status(400).json({ error: 'Password must be at least 8 characters.' });
-  }
-
+// Admin-only user creation endpoint (public self-registration disabled)
+router.post('/register', requireAuth('Admin'), async (req, res) => {
   let conn;
   try {
     conn = await db.getConnection();
     await conn.beginTransaction();
-
-    const matchedPlan = await resolvePlan(conn, targetPlan);
-    if (!matchedPlan) {
-      await conn.rollback();
-      return res.status(400).json({ error: 'Selected subscription plan does not exist.' });
-    }
-
-    const residenceId = await resolveResidenceId(conn, targetCampus, targetResidence);
-    const bagId = await generateUniqueBagId(conn);
-    const passwordHash = await bcrypt.hash(targetPassword, 10);
-
-    const [custResult] = await conn.query(
-      `INSERT INTO customer (bag_id, name, email, phone, roll_number, room_number, password_hash, residence_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [bagId, targetName, targetEmail, targetPhone, targetRoll, targetRoom, passwordHash, residenceId]
-    );
-    const customerId = custResult.insertId;
-
-    await conn.query(
-      `INSERT INTO customer_subscription (customer_id, plan_id, start_date, end_date)
-       VALUES (?, ?, CURDATE(), DATE_ADD(CURDATE(), INTERVAL ? DAY))`,
-      [customerId, matchedPlan.plan_id, matchedPlan.validity_days]
-    );
-
-    await conn.commit();
-
-    const token = process.env.JWT_SECRET ? sign({ id: customerId, role: 'customer' }) : null;
-    return res.status(201).json({
-      success: true,
-      token,
-      customer_id: customerId,
-      bag_id: bagId,
-      name: targetName,
-      email: targetEmail,
-      roll_number: targetRoll,
-      room_number: targetRoom,
-      campus: targetCampus,
-      residence: targetResidence,
-      plan: matchedPlan?.plan_name || null,
-      wash_cycles: matchedPlan?.wash_cycles ?? null,
-      message: 'Account registered in database.',
+    const created = await registerCustomerAccount(conn, req.body, {
+      requireUniversityEmail: false,
+      requirePlan: true,
+      minPasswordLen: 4,
     });
+    await conn.commit();
+    const token = process.env.JWT_SECRET ? sign({ id: created.customer_id, role: 'customer' }) : null;
+    return res.status(201).json({ ...created, token });
   } catch (err) {
     if (conn) await conn.rollback().catch(() => {});
-    if (err.code === 'ER_DUP_ENTRY') {
-      return res.status(409).json({ error: 'This university email or bag ID is already registered.' });
+    if (err.status) {
+      return res.status(err.status).json({ error: err.message });
     }
     if (!db.isDbConfigured()) {
       return res.status(503).json({
@@ -354,7 +231,7 @@ router.post('/book', async (req, res) => {
 
     if (!cust) {
       await conn.rollback();
-      return res.status(404).json({ error: 'Registered student / Bag ID not found. Please register or sign in first.' });
+      return res.status(404).json({ error: 'Registered user / Bag ID not found. Please contact admin or sign in first.' });
     }
     if (authCustomerId && lookupBagId && lookupBagId !== cust.bag_id) {
       await conn.rollback();

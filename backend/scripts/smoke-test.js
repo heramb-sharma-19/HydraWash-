@@ -35,8 +35,42 @@ function check(name, cond, extra = '') {
     r = await call('GET', '/api/meta/items');
     check('items list', r.status === 200 && r.data.length >= 10);
 
-    console.log('Student signup & login');
+    console.log('Admin-only registration guards');
     r = await call('POST', '/api/register', {
+      name: 'Public Probe',
+      email: studentEmail,
+      phone: '9829000111',
+      password: 'Test@1234',
+      campus_name: 'Main Campus',
+      residence_name: 'Boys Hostel 1',
+      plan: 'Student — 30 cycles per year',
+    });
+    check('public /api/register blocked (401)', r.status === 401);
+    r = await call('POST', '/api/auth/register', { name: 'Probe', email: studentEmail, phone: '9829000111', password: 'Test@1234', bag_id: 'BAG-0001', residence_id: 1 });
+    check('public /api/auth/register blocked (401)', r.status === 401);
+    r = await call('POST', '/api/admin/customers', { name: 'Probe', email: studentEmail, phone: '9829000111', password: 'Test@1234', campus_name: 'Main Campus', residence_name: 'Boys Hostel 1' });
+    check('unauth /api/admin/customers blocked (401)', r.status === 401);
+
+    console.log('Admin & staff logins');
+    r = await call('POST', '/api/auth/staff/login', { email: 'abc@example.com', password: '1234' });
+    check('custom admin login (abc@example.com)', r.status === 200 && r.data.role === 'Admin' && r.data.token);
+    r = await call('POST', '/api/auth/staff/login', { email: 'admin@hydrawash.in', password: 'Admin@1234' });
+    check('admin login', r.status === 200);
+    const A = r.data.token;
+    r = await call('POST', '/api/auth/staff/login', { email: 'operator@hydrawash.in', password: 'Admin@1234' });
+    const OP = r.data.token;
+    check('operator login', r.status === 200);
+    r = await call('POST', '/api/auth/staff/login', { email: 'delivery@hydrawash.in', password: 'Admin@1234' });
+    const R = r.data.token;
+    check('delivery login', r.status === 200);
+
+    r = await call('POST', '/api/admin/customers', { name: 'Op Probe', email: studentEmail, phone: '9829000111', password: 'Test@1234', campus_name: 'Main Campus', residence_name: 'Boys Hostel 1' }, OP);
+    check('operator cannot register user (403)', r.status === 403);
+    r = await call('POST', '/api/admin/customers', { name: 'Del Probe', email: studentEmail, phone: '9829000111', password: 'Test@1234', campus_name: 'Main Campus', residence_name: 'Boys Hostel 1' }, R);
+    check('delivery cannot register user (403)', r.status === 403);
+
+    console.log('Admin registers student & student logs in');
+    r = await call('POST', '/api/admin/customers', {
       name: 'Smoke Test Student',
       email: studentEmail,
       phone: '9829000111',
@@ -46,9 +80,10 @@ function check(name, cond, extra = '') {
       campus_name: 'Main Campus',
       residence_name: 'Boys Hostel 1',
       plan: 'Student — 30 cycles per year',
-    });
-    check('student signup with room_number', r.status === 201 && r.data.room_number === 'B-101' && r.data.token, JSON.stringify(r.data));
-    if (r.data?.customer_id) tempCustomerIds.push(r.data.customer_id);
+    }, A);
+    check('admin registers student with room_number', r.status === 201 && r.data.room_number === 'B-101' && r.data.registered_id, JSON.stringify(r.data));
+    const studentId = r.data?.customer_id;
+    if (studentId) tempCustomerIds.push(studentId);
     const bagId = r.data?.bag_id;
 
     r = await call('POST', '/api/auth/login', { email: studentEmail, password: 'wrong' });
@@ -62,7 +97,14 @@ function check(name, cond, extra = '') {
     const usedBefore = r.data.quota.cycles_used;
 
     r = await call('GET', '/api/me', null, T);
-    check('profile (campus/residence/bag/room)', r.data.campus === 'Main Campus' && r.data.residence === 'Boys Hostel 1' && r.data.bag_id === bagId && r.data.room_number === 'B-101');
+    check('profile (campus/residence/bag/room/email)', r.data.campus === 'Main Campus' && r.data.residence === 'Boys Hostel 1' && r.data.bag_id === bagId && r.data.room_number === 'B-101' && r.data.email === studentEmail);
+
+    r = await call('POST', '/api/admin/customers', { name: 'Stu Probe', email: noPlanEmail, phone: '9829000111', password: 'Test@1234', campus_name: 'Main Campus', residence_name: 'Boys Hostel 1' }, T);
+    check('student cannot register user (403)', r.status === 403);
+    r = await call('DELETE', `/api/admin/customers/${studentId}`, null, T);
+    check('student cannot delete user (403)', r.status === 403);
+    r = await call('DELETE', `/api/admin/customers/${studentId}`, null, OP);
+    check('operator cannot delete user (403)', r.status === 403);
 
     console.log('Orders & tracker');
     r = await call('POST', '/api/orders', { items: [] }, T);
@@ -93,13 +135,6 @@ function check(name, cond, extra = '') {
     check('student cannot use admin API', r.status === 403);
 
     console.log('Staff flow');
-    r = await call('POST', '/api/auth/staff/login', { email: 'admin@hydrawash.in', password: 'Admin@1234' });
-    check('admin login', r.status === 200);
-    const A = r.data.token;
-    r = await call('POST', '/api/auth/staff/login', { email: 'delivery@hydrawash.in', password: 'Admin@1234' });
-    const R = r.data.token;
-    check('delivery login', r.status === 200);
-
     r = await call('GET', '/api/admin/orders?status=Created', null, A);
     check('admin sees Created orders', r.status === 200 && r.data.orders.some((o) => o.order_code === code));
     r = await call('PATCH', `/api/admin/orders/${code}/status`, { status: 'Ready' }, A);
@@ -142,13 +177,13 @@ function check(name, cond, extra = '') {
     r = await call('GET', '/api/admin/reports/daily', null, A);
     check('daily report', r.status === 200 && r.data.length >= 1);
 
-    r = await call('POST', '/api/auth/register', { name: 'Temp NoPlan', email: noPlanEmail, phone: '9000000000', password: 'password123', bag_id: `SMK${ts.toString().slice(-6)}`, residence_id: 1 });
-    check('no-plan register', r.status === 201, JSON.stringify(r.data));
+    r = await call('POST', '/api/auth/register', { name: 'Temp NoPlan', email: noPlanEmail, phone: '9000000000', password: 'password123', bag_id: `SMK${ts.toString().slice(-6)}`, residence_id: 1 }, A);
+    check('admin no-plan register', r.status === 201, JSON.stringify(r.data));
     if (r.data?.customer_id) tempCustomerIds.push(r.data.customer_id);
     const N = r.data.token;
     r = await call('POST', '/api/orders', { items: [{ item_id: 1, quantity: 1 }] }, N);
     check('no plan -> blocked', r.status === 403);
-    r = await call('POST', '/api/auth/register', { name: 'Dup', email: noPlanEmail, phone: '9000000000', password: 'password123', bag_id: `DUP${ts.toString().slice(-6)}`, residence_id: 1 });
+    r = await call('POST', '/api/auth/register', { name: 'Dup', email: noPlanEmail, phone: '9000000000', password: 'password123', bag_id: `DUP${ts.toString().slice(-6)}`, residence_id: 1 }, A);
     check('duplicate email -> 409', r.status === 409);
     r = await call('POST', '/api/me/deletion-request', { reason: 'Leaving' }, N);
     check('request deletion', r.status === 201);
@@ -158,6 +193,11 @@ function check(name, cond, extra = '') {
     check('admin approves deletion', r.status === 200);
     r = await call('POST', '/api/auth/login', { email: noPlanEmail, password: 'password123' });
     check('deleted account cannot log in', r.status === 401);
+
+    r = await call('DELETE', `/api/admin/customers/${studentId}`, null, A);
+    check('admin deletes existing user with orders', r.status === 200);
+    r = await call('POST', '/api/auth/login', { email: studentEmail, password: 'Test@1234' });
+    check('hard-deleted user cannot log in', r.status === 401);
 
     console.log(`\n${passed} passed, ${failed} failed`);
   } finally {

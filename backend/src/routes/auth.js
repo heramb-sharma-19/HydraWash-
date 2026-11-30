@@ -1,34 +1,32 @@
 const router = require('express').Router();
 const bcrypt = require('bcryptjs');
 const db = require('../config/db');
-const { sign } = require('../middleware/auth');
+const { sign, requireAuth } = require('../middleware/auth');
 const asyncHandler = require('../utils/asyncHandler');
 const HttpError = require('../utils/httpError');
-const { requireFields, isEmail, isPhone } = require('../utils/helpers');
+const { requireFields } = require('../utils/helpers');
+const { registerCustomerAccount } = require('../utils/customerService');
 
-// POST /api/auth/register  (student sign-up)
-router.post('/register', asyncHandler(async (req, res) => {
+// POST /api/auth/register  (Admin-only: user registration is restricted to Admins)
+router.post('/register', requireAuth('Admin'), asyncHandler(async (req, res) => {
   requireFields(req.body, ['name', 'email', 'phone', 'password', 'bag_id', 'residence_id']);
-  const { name, email, phone, password, bag_id, residence_id } = req.body;
-  if (!isEmail(email)) throw new HttpError(400, 'Invalid email');
-  if (!isPhone(phone)) throw new HttpError(400, 'Invalid phone number');
-  if (String(password).length < 8) throw new HttpError(400, 'Password must be at least 8 characters');
-
-  const hash = await bcrypt.hash(String(password), 10);
-  let result;
+  const conn = await db.getConnection();
   try {
-    [result] = await db.query(
-      `INSERT INTO customer (bag_id, name, email, phone, password_hash, residence_id)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [String(bag_id).trim().toUpperCase(), name.trim(), email.trim().toLowerCase(), phone.trim(), hash, residence_id]
-    );
+    await conn.beginTransaction();
+    const created = await registerCustomerAccount(conn, req.body, {
+      requireUniversityEmail: false,
+      requirePlan: false,
+      minPasswordLen: 4,
+    });
+    await conn.commit();
+    const token = process.env.JWT_SECRET ? sign({ id: created.customer_id, role: 'customer' }) : null;
+    res.status(201).json({ ...created, token });
   } catch (err) {
-    if (err.code === 'ER_DUP_ENTRY') throw new HttpError(409, 'Email or Bag ID is already registered');
-    if (err.code === 'ER_NO_REFERENCED_ROW_2') throw new HttpError(400, 'Invalid residence_id');
+    await conn.rollback().catch(() => {});
     throw err;
+  } finally {
+    conn.release();
   }
-  const token = sign({ id: result.insertId, role: 'customer' });
-  res.status(201).json({ token, customer_id: result.insertId });
 }));
 
 // POST /api/auth/login  (student)

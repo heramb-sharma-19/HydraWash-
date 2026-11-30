@@ -10,6 +10,10 @@ const {
   buildQrPayload,
   parseQrOrderPayload,
 } = require('../utils/orderService');
+const {
+  registerCustomerAccount,
+  deleteCustomerAccount,
+} = require('../utils/customerService');
 
 const ANY_STAFF = ['Admin', 'Operator', 'Delivery'];
 const OPS = ['Admin', 'Operator'];
@@ -271,6 +275,42 @@ router.get('/customers', requireAuth(...OPS), asyncHandler(async (req, res) => {
       ORDER BY c.customer_id DESC
       LIMIT ? OFFSET ?`, [like, like, like, like, limit, offset]);
   res.json(rows);
+}));
+
+// POST /api/admin/customers   (Admin-only: register a new user account)
+router.post('/customers', requireAuth('Admin'), asyncHandler(async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    await conn.beginTransaction();
+    const created = await registerCustomerAccount(conn, req.body, {
+      requireUniversityEmail: false,
+      requirePlan: false,
+      minPasswordLen: 4,
+    });
+    await conn.commit();
+    res.status(201).json(created);
+  } catch (err) {
+    await conn.rollback().catch(() => {});
+    throw err;
+  } finally {
+    conn.release();
+  }
+}));
+
+// DELETE /api/admin/customers/:id   (Admin-only: delete an existing user account)
+router.delete('/customers/:id', requireAuth('Admin'), asyncHandler(async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    await conn.beginTransaction();
+    const removed = await deleteCustomerAccount(conn, req.params.id);
+    await conn.commit();
+    res.json(removed);
+  } catch (err) {
+    await conn.rollback().catch(() => {});
+    throw err;
+  } finally {
+    conn.release();
+  }
 }));
 
 // POST /api/admin/customers/:id/subscription   body: { plan_id, payment_mode? }

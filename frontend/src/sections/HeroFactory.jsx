@@ -39,7 +39,6 @@ import { RandomLetterSwap } from '@/components/ui/random-letter-swap'
 import {
   getAuthToken,
   setAuthToken,
-  registerStudent,
   loginStudent,
   fetchMe,
   fetchMyHome,
@@ -49,19 +48,10 @@ import {
   markAllNotificationsRead,
   fetchMyComplaints,
   updateMyProfile,
-  requestAccountDeletion,
   fetchMetaItems,
-  fetchMetaPlans,
   bookDropoff,
   fileComplaint,
 } from '../api/services'
-
-const PERSONAL_EMAIL_DOMAINS = new Set([
-  'gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.co.in',
-  'hotmail.com', 'outlook.com', 'live.com', 'icloud.com',
-  'me.com', 'aol.com', 'proton.me', 'protonmail.com',
-  'rediffmail.com', 'zoho.com', 'yandex.com', 'mail.com',
-])
 
 const CAMPUS_OPTIONS = ['Main Campus', 'Off Campus', 'HSB', 'Staff']
 const RESIDENCE_OPTIONS = ['Boys Hostel 1', 'Boys Hostel 2', 'Girls Hostel 1', 'Girls Hostel 2', '2BHK', '3BHK', 'MDC']
@@ -77,11 +67,6 @@ const DELIVERY_OPTIONS = [
   'Hostel Counter Desk',
   'Campus Smart Locker',
   'Hostel Room Drop',
-]
-
-const DEFAULT_PLANS = [
-  { plan_id: 'Student — 30 cycles per year', plan_name: 'Student — 30 cycles per year' },
-  { plan_id: 'Staff — Free (Unlimited cycles)', plan_name: 'Staff — Free (Unlimited cycles)' },
 ]
 
 const EMPTY_COMPLAINT_FORM = {
@@ -103,33 +88,6 @@ const EMPTY_BOOK_FORM = {
   notes: '',
 }
 
-const EMPTY_REGISTER_FORM = {
-  name: '',
-  rollNumber: '',
-  phone: '',
-  email: '',
-  password: '',
-  campusName: '',
-  residenceName: '',
-  roomNumber: '',
-  planId: '',
-}
-
-function isUniversityEmail(email) {
-  const normalized = String(email || '').trim().toLowerCase()
-  const match = /^[^\s@]+@([^\s@]+\.[^\s@]+)$/.exec(normalized)
-  if (!match) return false
-  const domain = match[1]
-  if (PERSONAL_EMAIL_DOMAINS.has(domain)) return false
-  return /(\.edu(\.[a-z]{2,})?$|\.ac\.[a-z]{2,}$|\.ernet\.[a-z]{2,}$|univ|college|campus|institute|hostel)/i.test(domain)
-}
-
-function isPhoneNumber(phone) {
-  const trimmed = String(phone || '').trim()
-  const digits = trimmed.replace(/\D/g, '')
-  return /^[0-9+\-().\s]{7,25}$/.test(trimmed) && digits.length >= 7 && digits.length <= 15
-}
-
 function getInitials(name) {
   return String(name || 'U')
     .trim()
@@ -144,7 +102,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
     typeof window !== 'undefined' && window.location.hash === '#admin' ? 'admin' : 'user'
   )) // 'user' | 'admin'
   const [menuOpen, setMenuOpen] = useState(false)
-  const [activeModal, setActiveModal] = useState(null) // 'track' | 'complaint' | 'profile' | 'book' | 'register' | null
+  const [activeModal, setActiveModal] = useState(null) // 'track' | 'complaint' | 'profile' | 'book' | null
   const [trackOrderCode, setTrackOrderCode] = useState('')
   const [scrolled, setScrolled] = useState(false)
   const [hoveredBar, setHoveredBar] = useState(null)
@@ -185,7 +143,6 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
 
   // Catalogue state loaded from backend /api/meta/*
   const [itemsCatalog, setItemsCatalog] = useState([])
-  const [plansCatalog, setPlansCatalog] = useState(DEFAULT_PLANS)
 
   // Complaint form state (no prefilled dropdown values)
   const [complaintForm, setComplaintForm] = useState(EMPTY_COMPLAINT_FORM)
@@ -198,12 +155,6 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
   const [bookSubmitting, setBookSubmitting] = useState(false)
   const [bookSuccess, setBookSuccess] = useState(null)
   const [bookError, setBookError] = useState(null)
-
-  // Register form state (University Email only, no prefilled dropdowns)
-  const [registerForm, setRegisterForm] = useState(EMPTY_REGISTER_FORM)
-  const [registerSubmitting, setRegisterSubmitting] = useState(false)
-  const [registerSuccess, setRegisterSuccess] = useState(null)
-  const [registerError, setRegisterError] = useState(null)
 
   const heroRef = useRef(null)
   const heroInView = useInView(heroRef, { once: true, margin: '-60px 0px' })
@@ -271,17 +222,6 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
       })
       .catch(() => {})
 
-    fetchMetaPlans()
-      .then((rows) => {
-        if (Array.isArray(rows) && rows.length) {
-          const uiPlans = rows.filter((p) => /student|staff/i.test(p.plan_name))
-          if (uiPlans.length) {
-            setPlansCatalog(uiPlans)
-          }
-        }
-      })
-      .catch(() => {})
-
     const onStorageSync = (e) => {
       if (e.key === 'hydrawash_token' || e.key === null) {
         loadSession()
@@ -300,7 +240,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
   useEffect(() => {
     if (typeof window !== 'undefined') {
       window.openHydraModal = (modalName) => {
-        if (['track', 'complaint', 'profile', 'book', 'register'].includes(modalName)) {
+        if (['track', 'complaint', 'profile', 'book'].includes(modalName)) {
           setActiveModal(modalName)
         }
       }
@@ -312,7 +252,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
       if (target.closest('[role="dialog"], [data-admin-workspace="true"], [data-ui-toggle="true"]')) return
 
       const modalAttr = target.getAttribute('data-modal') || target.closest('[data-modal]')?.getAttribute('data-modal')
-      if (modalAttr && ['track', 'complaint', 'profile', 'book', 'register'].includes(modalAttr)) {
+      if (modalAttr && ['track', 'complaint', 'profile', 'book'].includes(modalAttr)) {
         e.preventDefault()
         e.stopPropagation()
         setActiveModal(modalAttr)
@@ -331,7 +271,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
         e.preventDefault()
         e.stopPropagation()
         setActiveModal('complaint')
-      } else if (href === '/profile' || href.includes('#profile') || text === 'profile' || text.includes('resident profile') || ariaLabel.includes('profile')) {
+      } else if (href === '/profile' || href.includes('#profile') || text === 'profile' || text.includes('my profile') || text.includes('resident profile') || ariaLabel.includes('profile')) {
         e.preventDefault()
         e.stopPropagation()
         setActiveModal('profile')
@@ -339,10 +279,6 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
         e.preventDefault()
         e.stopPropagation()
         setActiveModal('book')
-      } else if (href === '/register' || href.includes('#register') || text === 'register' || text.includes('register student') || ariaLabel.includes('register')) {
-        e.preventDefault()
-        e.stopPropagation()
-        setActiveModal('register')
       }
     }
 
@@ -565,74 +501,6 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
     }
   }
 
-  async function handleRegisterSubmit(e) {
-    e.preventDefault()
-    const candidateName = registerForm.name.trim()
-    const candidateEmail = registerForm.email.trim().toLowerCase()
-    const candidatePhone = registerForm.phone.trim()
-    const candidatePassword = registerForm.password
-    const candidateCampus = registerForm.campusName.trim()
-    const candidateResidence = registerForm.residenceName.trim()
-    const candidatePlan = registerForm.planId.trim()
-
-    if (!candidateName || !candidateEmail || !candidatePhone || !candidatePassword || !candidateCampus || !candidateResidence || !candidatePlan) {
-      setRegisterError('Please fill in and select all required fields.')
-      return
-    }
-    if (!isUniversityEmail(candidateEmail)) {
-      setRegisterError('Use an official university email (e.g. .edu or .ac.in).')
-      return
-    }
-    if (!isPhoneNumber(candidatePhone)) {
-      setRegisterError('Please enter a valid 7–15 digit phone number.')
-      return
-    }
-    if (candidatePassword.length < 8) {
-      setRegisterError('Password must be at least 8 characters.')
-      return
-    }
-
-    setRegisterError(null)
-    setRegisterSubmitting(true)
-    try {
-      const data = await registerStudent({
-        name: candidateName,
-        email: candidateEmail,
-        phone: candidatePhone,
-        password: candidatePassword,
-        roll_number: registerForm.rollNumber.trim(),
-        campus_name: candidateCampus,
-        residence_name: candidateResidence,
-        room_number: registerForm.roomNumber.trim(),
-        plan: candidatePlan,
-      })
-
-      if (data.token) {
-        setAuthToken(data.token)
-      }
-
-      resetAllUserForms()
-      setRegisterSuccess({
-        customerId: data.customer_id,
-        bagId: data.bag_id,
-        name: data.name,
-        email: data.email,
-        campus: data.campus,
-        residence: data.residence,
-        roomNumber: registerForm.roomNumber.trim(),
-        plan: data.plan || candidatePlan,
-      })
-      setRegisterForm(EMPTY_REGISTER_FORM)
-
-      await loadSession()
-      onRefreshStats?.()
-    } catch (err) {
-      setRegisterError(err.message || 'Could not complete registration.')
-    } finally {
-      setRegisterSubmitting(false)
-    }
-  }
-
   async function handleComplaintSubmit(e) {
     e.preventDefault()
     if (!complaintForm.residenceName || !complaintForm.issueType || !complaintForm.description.trim()) {
@@ -704,8 +572,6 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
     setTrackOrderCode('')
     setBookSuccess(null)
     setBookError(null)
-    setRegisterSuccess(null)
-    setRegisterError(null)
     setComplaintSuccess(null)
     setComplaintError(null)
     setLoginError(null)
@@ -835,11 +701,12 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
               <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}>
                 <button
                   type="button"
-                  data-modal="register"
-                  onClick={() => setActiveModal('register')}
+                  data-modal="profile"
+                  onClick={() => setActiveModal('profile')}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[#F4F1EA]/20 bg-[#F4F1EA]/5 text-[#F4F1EA] text-xs lg:text-sm font-medium hover:border-[#FF7A1A]/60 hover:text-[#FF7A1A] hover:bg-[#FF7A1A]/10 transition-all cursor-pointer"
                 >
-                  <span>Register</span>
+                  <User className="w-3.5 h-3.5 text-[#FF7A1A]" />
+                  <span>Sign In</span>
                 </button>
               </motion.div>
             )}
@@ -909,14 +776,6 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
                 >
                   <ArrowLeftRight className="w-4 h-4" />
                   <span>Switch to Admin Interface</span>
-                </button>
-                <button
-                  type="button"
-                  data-modal="register"
-                  onClick={() => { setMenuOpen(false); setActiveModal('register') }}
-                  className="w-full text-left px-3 py-2 rounded-xl text-[#DCD2C4] hover:text-[#FF7A1A] hover:bg-[#F4F1EA]/10 transition-colors cursor-pointer"
-                >
-                  Register
                 </button>
                 {profileData && (
                   <button
@@ -1031,11 +890,12 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
               <motion.div whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }}>
                 <button
                   type="button"
-                  data-modal="register"
-                  onClick={() => setActiveModal('register')}
+                  data-modal="profile"
+                  onClick={() => setActiveModal('profile')}
                   className="inline-flex w-full sm:w-auto items-center justify-center gap-2 px-6 py-3.5 rounded-full border border-[#F4F1EA]/20 bg-[#F4F1EA]/5 text-[#F4F1EA] text-sm font-medium hover:border-[#FF7A1A]/60 hover:text-[#FF7A1A] hover:bg-[#FF7A1A]/10 backdrop-blur-md transition-all cursor-pointer"
                 >
-                  Register
+                  <User className="w-4 h-4 text-[#FF7A1A]" />
+                  <span>{profileData ? 'My Profile' : 'Sign In'}</span>
                 </button>
               </motion.div>
             </motion.div>
@@ -1225,7 +1085,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
           {[
-            { step: '01', title: 'Register Account', desc: 'Sign up with your university email to receive a unique Bag ID and active plan.' },
+            { step: '01', title: 'Sign In to Account', desc: 'Use the email and password issued by your hostel admin to view your profile and Bag ID.' },
             { step: '02', title: 'Laundry Counter Drop-off', desc: 'Hand over your tagged laundry bag at your hostel counter.' },
             { step: '03', title: 'Smart Cleaning', desc: 'Clothes are sorted, washed, dried, and steam pressed with live status tracking.' },
             { step: '04', title: '24-Hour Return', desc: 'Fresh garments are delivered back ready for pickup.' },
@@ -1284,7 +1144,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
               title: 'services',
               links: [
                 { label: 'Book a Drop-off', href: '#book' },
-                { label: 'Register', href: '#register' },
+                { label: 'Sign In', href: '#profile' },
                 { label: 'Track Order', href: '#tracking' },
                 { label: 'Profile', href: '#profile' },
                 { label: 'Complaint', href: '#complaint' },
@@ -1296,7 +1156,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
               links: [
                 { label: 'Live Dashboard', href: '#dashboard' },
                 { label: 'Real-time Tracker', href: '#tracking' },
-                { label: 'Register Account', href: '#register' },
+                { label: 'My Profile', href: '#profile' },
                 { label: 'Complaint Desk', href: '#complaint' },
               ],
               cta: { label: 'track load.', href: '#tracking' },
@@ -1586,7 +1446,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
 
                     <div className="mb-5 pr-8">
                       <h2 id="profile-modal-title" className="text-2xl font-display font-extrabold text-[#F4F1EA] tracking-tight">
-                        {profileData ? 'My Account' : 'Sign In'}
+                        {profileData ? 'My Profile' : 'Sign In'}
                       </h2>
                     </div>
 
@@ -1596,7 +1456,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
                       </div>
                     ) : profileData ? (
                       <>
-                        <div className="p-4 rounded-2xl bg-black/60 border border-[#F4F1EA]/10 mb-4 flex items-center gap-4">
+                        <div className="p-4 rounded-2xl bg-black/60 border border-[#F4F1EA]/10 mb-3 flex items-center gap-4">
                           <div className="w-12 h-12 rounded-2xl bg-[#FF7A1A]/20 border border-[#FF7A1A]/40 flex items-center justify-center text-lg font-display font-bold text-[#FF7A1A]">
                             {getInitials(profileData.name)}
                           </div>
@@ -1608,13 +1468,38 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
                               </span>
                             </div>
                             <p className="text-xs text-[#DCD2C4]/70 font-mono mt-0.5">
-                              ID: #{profileData.customer_id}{profileData.roll_number ? ` · Roll: ${profileData.roll_number}` : ''}
+                              Reg ID: #{profileData.customer_id}
+                              {profileData.roll_number ? ` · Roll: ${profileData.roll_number}` : ''}
                             </p>
                             <div className="flex items-center gap-2 mt-1 text-[11px] text-[#FF7A1A]">
                               <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E] animate-pulse" />
                               <span className="font-mono font-bold">Bag ID: {profileData.bag_id}</span>
-                              <span className="text-[#A89F91]">
-                                · {profileData.campus} ({profileData.residence}{profileData.room_number ? `, ${profileData.room_number}` : ''})
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="p-3.5 rounded-2xl bg-black/60 border border-[#F4F1EA]/10 mb-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                          <div className="sm:col-span-2 flex items-center gap-2">
+                            <Mail className="w-3.5 h-3.5 text-[#FF7A1A] flex-shrink-0" />
+                            <div className="min-w-0">
+                              <span className="block text-[10px] font-mono uppercase text-[#A89F91]">Registered Email</span>
+                              <span className="font-mono text-[#F4F1EA] break-all">{profileData.email}</span>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <Phone className="w-3.5 h-3.5 text-[#FF7A1A] flex-shrink-0" />
+                            <div>
+                              <span className="block text-[10px] font-mono uppercase text-[#A89F91]">Phone</span>
+                              <span className="font-mono text-[#F4F1EA]">{profileData.phone}</span>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <MapPin className="w-3.5 h-3.5 text-[#FF7A1A] flex-shrink-0" />
+                            <div>
+                              <span className="block text-[10px] font-mono uppercase text-[#A89F91]">Campus &amp; Residence</span>
+                              <span className="text-[#F4F1EA]">
+                                {profileData.campus} · {profileData.residence}
+                                {profileData.room_number ? `, ${profileData.room_number}` : ''}
                               </span>
                             </div>
                           </div>
@@ -1917,24 +1802,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
                                 className="w-full px-3 py-2 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] font-mono"
                               />
                             </div>
-                            <div className="flex items-center justify-between pt-1">
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  const reason = window.prompt('Optional reason for requesting account deletion:')
-                                  if (reason === null) return
-                                  try {
-                                    await requestAccountDeletion(reason)
-                                    await loadSession()
-                                    setProfileSaveMsg('Account deletion request submitted for admin review.')
-                                  } catch (err) {
-                                    setProfileSaveErr(err.message || 'Could not submit request.')
-                                  }
-                                }}
-                                className="text-[11px] font-mono text-red-400 hover:underline cursor-pointer"
-                              >
-                                Request Account Deletion
-                              </button>
+                            <div className="flex items-center justify-end pt-1">
                               <button
                                 type="submit"
                                 disabled={profileSaving}
@@ -1983,12 +1851,12 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
                         <form onSubmit={handleLoginSubmit} className="space-y-3.5">
                           <div>
                             <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                              University Email *
+                              Registered Email *
                             </label>
                             <input
                               type="email"
                               required
-                              placeholder="Enter university email"
+                              placeholder="Enter registered email"
                               value={loginForm.email}
                               onChange={(e) => setLoginForm({ ...loginForm, email: e.target.value })}
                               className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
@@ -2028,15 +1896,9 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
                           </button>
                         </form>
 
-                        <div className="mt-4 pt-4 border-t border-[#F4F1EA]/10 text-center">
-                          <button
-                            type="button"
-                            onClick={() => setActiveModal('register')}
-                            className="text-xs text-[#DCD2C4]/70 hover:text-[#FF7A1A] underline underline-offset-4 cursor-pointer"
-                          >
-                            New user? Register with university email
-                          </button>
-                        </div>
+                        <p className="mt-4 pt-4 border-t border-[#F4F1EA]/10 text-center text-[11px] font-mono text-[#A89F91]">
+                          New accounts are registered by the Hostel Admin.
+                        </p>
                       </div>
                     )}
                   </motion.div>
@@ -2359,294 +2221,6 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
                               </>
                             )}
                           </button>
-                        </form>
-                      </div>
-                    )}
-                  </motion.div>
-                )}
-
-                {/* ── REGISTER MODAL ────────────────────────────────────────── */}
-                {activeModal === 'register' && (
-                  <motion.div
-                    key="modal-register"
-                    initial={{ opacity: 0, scale: 0.94, y: 20 }}
-                    animate={{ opacity: 1, scale: 1, y: 0 }}
-                    exit={{ opacity: 0, scale: 0.94, y: 20 }}
-                    transition={{ type: 'spring', damping: 26, stiffness: 320 }}
-                    onClick={(e) => e.stopPropagation()}
-                    className="pointer-events-auto relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl bg-[#09090B] border border-[#F4F1EA]/15 shadow-[0_25px_80px_rgba(0,0,0,0.95)] p-6 sm:p-8 my-auto"
-                    role="dialog"
-                    aria-modal="true"
-                    aria-labelledby="register-modal-title"
-                  >
-                    <button
-                      type="button"
-                      onClick={closeModal}
-                      className="absolute top-5 right-5 z-30 p-2 rounded-full text-[#DCD2C4]/70 hover:text-[#F4F1EA] hover:bg-[#F4F1EA]/10 border border-[#F4F1EA]/10 bg-black/60 transition-colors cursor-pointer"
-                      aria-label="Close registration popup"
-                    >
-                      <X className="w-5 h-5" />
-                    </button>
-
-                    {registerSuccess ? (
-                      <div className="py-4 text-center flex flex-col items-center">
-                        <div className="w-12 h-12 rounded-full bg-[#22C55E]/15 border border-[#22C55E]/30 flex items-center justify-center text-[#22C55E] mb-3">
-                          <CheckCircle2 className="w-7 h-7" />
-                        </div>
-                        <h3 className="text-2xl font-display font-extrabold text-[#F4F1EA] mb-3">
-                          Welcome, {registerSuccess.name}
-                        </h3>
-
-                        <div className="my-2 p-3.5 rounded-2xl bg-black/60 border border-[#FF7A1A]/30 text-left w-full max-w-sm space-y-2 text-xs">
-                          <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
-                            <span className="text-[#DCD2C4]/70">Email</span>
-                            <span className="font-mono text-[#DCD2C4]">{registerSuccess.email}</span>
-                          </div>
-                          <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
-                            <span className="text-[#DCD2C4]/70">Customer ID</span>
-                            <span className="font-mono font-bold text-[#FF7A1A]">#{registerSuccess.customerId}</span>
-                          </div>
-                          <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
-                            <span className="text-[#DCD2C4]/70">Bag ID</span>
-                            <span className="font-mono font-bold text-[#22C55E]">{registerSuccess.bagId}</span>
-                          </div>
-                          <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
-                            <span className="text-[#DCD2C4]/70">Residence</span>
-                            <span className="font-medium text-[#F4F1EA]">
-                              {registerSuccess.campus} · {registerSuccess.residence}{registerSuccess.roomNumber ? ` (${registerSuccess.roomNumber})` : ''}
-                            </span>
-                          </div>
-                          <div className="flex items-center justify-between pt-0.5">
-                            <span className="text-[#DCD2C4]/70">Subscription Plan</span>
-                            <span className="font-medium text-[#FF7A1A]">{registerSuccess.plan}</span>
-                          </div>
-                        </div>
-
-                        <p className="text-xs text-[#DCD2C4]/70 mt-2 mb-5">
-                          Collect bag <span className="font-mono text-[#F4F1EA]">{registerSuccess.bagId}</span> at the hostel counter.
-                        </p>
-                        <div className="flex gap-2.5 w-full">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRegisterSuccess(null)
-                              setActiveModal('book')
-                            }}
-                            className="flex-1 py-3 rounded-full bg-[#FF7A1A] text-black text-xs font-display font-bold hover:bg-[#ff8c38] transition shadow-md cursor-pointer"
-                          >
-                            Book Drop-off →
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRegisterSuccess(null)
-                              setRegisterForm(EMPTY_REGISTER_FORM)
-                            }}
-                            className="flex-1 py-3 rounded-full border border-[#F4F1EA]/20 bg-[#F4F1EA]/5 text-[#F4F1EA] text-xs font-semibold hover:border-[#FF7A1A]/40 transition cursor-pointer"
-                          >
-                            Register Another
-                          </button>
-                          <button
-                            type="button"
-                            onClick={closeModal}
-                            className="px-5 py-3 rounded-full border border-[#F4F1EA]/20 bg-[#F4F1EA]/5 text-[#F4F1EA] text-xs font-semibold hover:border-[#FF7A1A]/40 transition cursor-pointer"
-                          >
-                            Done
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div>
-                        <div className="mb-5 pr-8">
-                          <h2 id="register-modal-title" className="text-2xl font-display font-extrabold text-[#F4F1EA] tracking-tight">
-                            Register
-                          </h2>
-                        </div>
-
-                        {registerError && (
-                          <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs flex items-start gap-2">
-                            <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-                            <span>{registerError}</span>
-                          </div>
-                        )}
-
-                        <form onSubmit={handleRegisterSubmit} className="space-y-3">
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div>
-                              <label htmlFor="register-university-email" className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                                University Email *
-                              </label>
-                              <input
-                                id="register-university-email"
-                                type="email"
-                                required
-                                placeholder="Official university email"
-                                value={registerForm.email}
-                                onChange={(e) => {
-                                  setRegisterForm({ ...registerForm, email: e.target.value })
-                                  if (registerError) setRegisterError(null)
-                                }}
-                                className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
-                              />
-                            </div>
-                            <div>
-                              <label htmlFor="register-password" className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                                Password *
-                              </label>
-                              <input
-                                id="register-password"
-                                type="password"
-                                required
-                                minLength={8}
-                                placeholder="At least 8 characters"
-                                value={registerForm.password}
-                                onChange={(e) => setRegisterForm({ ...registerForm, password: e.target.value })}
-                                className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition"
-                              />
-                            </div>
-                          </div>
-
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div>
-                              <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                                Full Name *
-                              </label>
-                              <input
-                                type="text"
-                                required
-                                placeholder="Enter full name"
-                                value={registerForm.name}
-                                onChange={(e) => setRegisterForm({ ...registerForm, name: e.target.value })}
-                                className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                                Roll Number
-                              </label>
-                              <input
-                                type="text"
-                                placeholder="Optional"
-                                value={registerForm.rollNumber}
-                                onChange={(e) => setRegisterForm({ ...registerForm, rollNumber: e.target.value })}
-                                className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
-                              />
-                            </div>
-                          </div>
-
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div>
-                              <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                                Phone *
-                              </label>
-                              <input
-                                type="tel"
-                                required
-                                placeholder="Phone number"
-                                value={registerForm.phone}
-                                onChange={(e) => setRegisterForm({ ...registerForm, phone: e.target.value })}
-                                className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                                Campus *
-                              </label>
-                              <select
-                                required
-                                value={registerForm.campusName}
-                                onChange={(e) => setRegisterForm({ ...registerForm, campusName: e.target.value })}
-                                className={`w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer ${
-                                  registerForm.campusName ? 'text-[#F4F1EA]' : 'text-[#DCD2C4]/50'
-                                }`}
-                              >
-                                <option value="" disabled>Select campus</option>
-                                {CAMPUS_OPTIONS.map((c) => (
-                                  <option key={c} value={c}>{c}</option>
-                                ))}
-                              </select>
-                            </div>
-                          </div>
-
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div>
-                              <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                                Residence *
-                              </label>
-                              <select
-                                required
-                                value={registerForm.residenceName}
-                                onChange={(e) => setRegisterForm({ ...registerForm, residenceName: e.target.value })}
-                                className={`w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer ${
-                                  registerForm.residenceName ? 'text-[#F4F1EA]' : 'text-[#DCD2C4]/50'
-                                }`}
-                              >
-                                <option value="" disabled>Select residence</option>
-                                {RESIDENCE_OPTIONS.map((r) => (
-                                  <option key={r} value={r}>{r}</option>
-                                ))}
-                              </select>
-                            </div>
-                            <div>
-                              <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                                Room No.
-                              </label>
-                              <input
-                                type="text"
-                                placeholder="Enter room no. (optional)"
-                                value={registerForm.roomNumber}
-                                onChange={(e) => setRegisterForm({ ...registerForm, roomNumber: e.target.value })}
-                                className="w-full px-3.5 py-2.5 rounded-xl bg-black/60 border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs placeholder-[#DCD2C4]/40 focus:outline-none focus:border-[#FF7A1A] transition font-mono"
-                              />
-                            </div>
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                              Subscription Plan *
-                            </label>
-                            <select
-                              required
-                              value={registerForm.planId}
-                              onChange={(e) => setRegisterForm({ ...registerForm, planId: e.target.value })}
-                              className={`w-full px-3.5 py-2.5 rounded-xl bg-[#141416] border border-[#F4F1EA]/15 text-xs focus:outline-none focus:border-[#FF7A1A] transition cursor-pointer ${
-                                registerForm.planId ? 'text-[#F4F1EA]' : 'text-[#DCD2C4]/50'
-                              }`}
-                            >
-                              <option value="" disabled>Select subscription plan</option>
-                              {plansCatalog.map((pl) => (
-                                <option key={pl.plan_name} value={pl.plan_name}>{pl.plan_name}</option>
-                              ))}
-                            </select>
-                          </div>
-
-                          <button
-                            type="submit"
-                            disabled={registerSubmitting}
-                            className="w-full py-3 rounded-full bg-[#FF7A1A] hover:bg-[#ff8c38] text-black text-xs font-display font-bold shadow-[0_4px_20px_rgba(255,122,26,0.3)] transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 mt-2"
-                          >
-                            {registerSubmitting ? (
-                              <>
-                                <div className="w-3.5 h-3.5 border-2 border-black border-t-transparent rounded-full animate-spin" />
-                                <span>Registering...</span>
-                              </>
-                            ) : (
-                              <>
-                                <span>Register</span>
-                                <ArrowRight className="w-3.5 h-3.5" />
-                              </>
-                            )}
-                          </button>
-
-                          <div className="pt-2 text-center">
-                            <button
-                              type="button"
-                              onClick={() => setActiveModal('profile')}
-                              className="text-xs text-[#DCD2C4]/60 hover:text-[#FF7A1A] underline underline-offset-4 cursor-pointer"
-                            >
-                              Already registered? Sign in
-                            </button>
-                          </div>
                         </form>
                       </div>
                     )}

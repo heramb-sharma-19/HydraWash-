@@ -16,6 +16,7 @@ import {
   Search,
   Shirt,
   UserCheck,
+  UserPlus,
 } from 'lucide-react';
 import QrScannerPanel from '../components/QrScannerPanel';
 import {
@@ -28,9 +29,38 @@ import {
   deleteAdminOrder,
   scanAdminOrderQr,
   fetchAdminCustomers,
+  createAdminCustomer,
+  deleteAdminCustomer,
   fetchAdminComplaints,
   updateAdminComplaintStatus,
+  fetchMetaCampuses,
+  fetchMetaPlans,
 } from '../api/services';
+
+const DEFAULT_CAMPUSES = [
+  { campus_name: 'Main Campus', residences: ['Boys Hostel 1', 'Boys Hostel 2', 'Girls Hostel 1', 'Girls Hostel 2', 'MDC'] },
+  { campus_name: 'Off Campus', residences: ['2BHK', '3BHK'] },
+  { campus_name: 'HSB', residences: ['Boys Hostel 1', 'Girls Hostel 1'] },
+  { campus_name: 'Staff', residences: ['2BHK', '3BHK', 'MDC'] },
+];
+
+const DEFAULT_ADMIN_PLANS = [
+  { plan_name: 'Student — 30 cycles per year' },
+  { plan_name: 'Staff — Free (Unlimited cycles)' },
+];
+
+const EMPTY_ADMIN_USER_FORM = {
+  name: '',
+  email: '',
+  phone: '',
+  password: '',
+  rollNumber: '',
+  campusName: '',
+  residenceName: '',
+  roomNumber: '',
+  plan: '',
+  bagId: '',
+};
 
 const STATUS_BADGE = {
   Created: 'bg-[#F4F1EA]/10 text-[#F4F1EA] border-[#F4F1EA]/25',
@@ -55,16 +85,27 @@ export default function AdminWorkspace({
   onRefreshStats,
 }) {
   const [staffSession, setStaffSession] = useState(() => getStaffSession());
+  const isAdminRole = staffSession?.role === 'Admin';
   const [adminTab, setAdminTab] = useState('orders'); // 'orders' | 'people' | 'complaints'
   const [orders, setOrders] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [complaints, setComplaints] = useState([]);
+  const [campusesMeta, setCampusesMeta] = useState(DEFAULT_CAMPUSES);
+  const [plansMeta, setPlansMeta] = useState(DEFAULT_ADMIN_PLANS);
   const [loading, setLoading] = useState(false);
   const [actionError, setActionError] = useState(null);
   const [actionSuccess, setActionSuccess] = useState(null);
 
   const [orderFilter, setOrderFilter] = useState({ status: '', q: '' });
   const [peopleSearch, setPeopleSearch] = useState('');
+
+  // Admin-only Register / Delete User state
+  const [showRegisterUser, setShowRegisterUser] = useState(false);
+  const [registerForm, setRegisterForm] = useState(EMPTY_ADMIN_USER_FORM);
+  const [registerSubmitting, setRegisterSubmitting] = useState(false);
+  const [registerError, setRegisterError] = useState(null);
+  const [confirmDeleteCustomerId, setConfirmDeleteCustomerId] = useState(null);
+  const [busyCustomerId, setBusyCustomerId] = useState(null);
 
   // Selected order details drawer
   const [selectedOrderCode, setSelectedOrderCode] = useState(null);
@@ -97,6 +138,10 @@ export default function AdminWorkspace({
     setSelectedOrderDetail(null);
     setEditingOrderCode(null);
     setConfirmDeleteCode(null);
+    setConfirmDeleteCustomerId(null);
+    setShowRegisterUser(false);
+    setRegisterForm(EMPTY_ADMIN_USER_FORM);
+    setRegisterError(null);
     setScannerOpen(false);
     setScanResult(null);
     setScanError(null);
@@ -129,6 +174,26 @@ export default function AdminWorkspace({
       setLoading(false);
     }
   }, [staffSession, orderFilter, peopleSearch, handleStaffLogout]);
+
+  useEffect(() => {
+    fetchMetaCampuses()
+      .then((rows) => {
+        if (Array.isArray(rows) && rows.length) {
+          setCampusesMeta(rows.map((c) => ({
+            campus_name: c.campus_name,
+            residences: (c.residences || []).map((r) => r.residence_name),
+          })));
+        }
+      })
+      .catch(() => {});
+    fetchMetaPlans()
+      .then((rows) => {
+        if (Array.isArray(rows) && rows.length) {
+          setPlansMeta(rows);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (staffSession) {
@@ -237,6 +302,75 @@ export default function AdminWorkspace({
       setScanningBusy(false);
     }
   };
+
+  const handleCreateCustomer = async (e) => {
+    e.preventDefault();
+    setRegisterError(null);
+    setActionError(null);
+    setActionSuccess(null);
+
+    const payload = {
+      name: registerForm.name.trim(),
+      email: registerForm.email.trim().toLowerCase(),
+      phone: registerForm.phone.trim(),
+      password: registerForm.password,
+      roll_number: registerForm.rollNumber.trim() || undefined,
+      campus_name: registerForm.campusName.trim(),
+      residence_name: registerForm.residenceName.trim(),
+      room_number: registerForm.roomNumber.trim() || undefined,
+      plan: registerForm.plan.trim(),
+      bag_id: registerForm.bagId.trim() ? registerForm.bagId.trim().toUpperCase() : undefined,
+    };
+
+    if (!payload.name || !payload.email || !payload.phone || !payload.password || !payload.campus_name || !payload.residence_name || !payload.plan) {
+      setRegisterError('Please fill in Name, Email, Password, Phone, Campus, Residence, and Subscription Plan.');
+      return;
+    }
+    if (payload.password.length < 4) {
+      setRegisterError('Password must be at least 4 characters.');
+      return;
+    }
+
+    setRegisterSubmitting(true);
+    try {
+      const created = await createAdminCustomer(payload);
+      setRegisterForm(EMPTY_ADMIN_USER_FORM);
+      setShowRegisterUser(false);
+      setActionSuccess(
+        `Registered ${created.name} (Reg ID #${created.registered_id} · ${created.bag_id} · ${created.email}).`
+      );
+      await loadAllAdminData(orderFilter, peopleSearch);
+      onRefreshStats?.();
+    } catch (err) {
+      setRegisterError(err.message || 'Could not register user.');
+    } finally {
+      setRegisterSubmitting(false);
+    }
+  };
+
+  const handleDeleteCustomer = async (customerId) => {
+    setBusyCustomerId(customerId);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      const res = await deleteAdminCustomer(customerId);
+      setConfirmDeleteCustomerId(null);
+      setSelectedOrderCode(null);
+      setSelectedOrderDetail(null);
+      setActionSuccess(res.message || `Deleted user #${customerId}.`);
+      await loadAllAdminData(orderFilter, peopleSearch);
+      onRefreshStats?.();
+    } catch (err) {
+      setActionError(err.message || 'Could not delete user.');
+    } finally {
+      setBusyCustomerId(null);
+    }
+  };
+
+  const selectedCampusObj = campusesMeta.find((c) => c.campus_name === registerForm.campusName);
+  const availableResidences = selectedCampusObj?.residences?.length
+    ? selectedCampusObj.residences
+    : ['Boys Hostel 1', 'Boys Hostel 2', 'Girls Hostel 1', 'Girls Hostel 2', '2BHK', '3BHK', 'MDC'];
 
   const handleStaffSignIn = async (e) => {
     e.preventDefault();
@@ -412,7 +546,7 @@ export default function AdminWorkspace({
                     {customers.length}
                   </p>
                   <p className="text-[11px] font-mono text-[#FF7A1A] mt-1">
-                    Click to view registered directory
+                    {isAdminRole ? 'Register, view, or delete users' : 'Click to view registered directory'}
                   </p>
                 </div>
                 <div className="w-12 h-12 rounded-2xl bg-[#FF7A1A]/15 border border-[#FF7A1A]/35 flex items-center justify-center text-[#FF7A1A]">
@@ -883,7 +1017,7 @@ export default function AdminWorkspace({
               </div>
             )}
 
-            {/* ── REGISTERED PEOPLE DIRECTORY ──────────────────────────────── */}
+            {/* ── REGISTERED PEOPLE DIRECTORY (ADMIN REGISTER & DELETE) ──────── */}
             {adminTab === 'people' && (
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -901,7 +1035,211 @@ export default function AdminWorkspace({
                       className="w-full pl-8 pr-3 py-2.5 rounded-xl bg-[#09090B] border border-[#F4F1EA]/15 text-[#F4F1EA] text-xs font-mono placeholder-[#A89F91]/60 focus:outline-none focus:border-[#FF7A1A]"
                     />
                   </div>
+
+                  {isAdminRole && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRegisterError(null);
+                        setShowRegisterUser((prev) => !prev);
+                      }}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#FF7A1A] hover:bg-[#ff8c38] text-black text-xs font-display font-bold transition cursor-pointer"
+                    >
+                      <UserPlus className="w-4 h-4" />
+                      <span>{showRegisterUser ? 'Close Registration Form' : 'Register New User'}</span>
+                    </button>
+                  )}
                 </div>
+
+                {showRegisterUser && isAdminRole && (
+                  <form
+                    onSubmit={handleCreateCustomer}
+                    className="p-5 sm:p-6 rounded-2xl bg-[#09090B] border border-[#FF7A1A]/45 space-y-4 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#F4F1EA]/10">
+                      <div>
+                        <h3 className="text-base font-display font-extrabold text-[#F4F1EA]">
+                          Register New User
+                        </h3>
+                        <p className="text-[11px] font-mono text-[#A89F91] mt-0.5">
+                          Create a user account in hydrawash_db. User will sign in with this Email & Password.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowRegisterUser(false);
+                          setRegisterError(null);
+                        }}
+                        className="p-1.5 rounded-full text-[#A89F91] hover:text-[#F4F1EA] hover:bg-[#F4F1EA]/10 cursor-pointer"
+                        aria-label="Close registration form"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {registerError && (
+                      <div className="px-3.5 py-2.5 rounded-xl bg-red-500/10 border border-red-500/35 text-red-400 text-xs flex items-center gap-2">
+                        <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                        <span>{registerError}</span>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-[10px] font-mono uppercase text-[#A89F91] mb-1">Full Name *</label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="Full name"
+                          value={registerForm.name}
+                          onChange={(e) => setRegisterForm({ ...registerForm, name: e.target.value })}
+                          className="w-full px-3 py-2.5 rounded-xl bg-black border border-[#F4F1EA]/15 text-[#F4F1EA] placeholder-[#A89F91]/50 focus:outline-none focus:border-[#FF7A1A]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-mono uppercase text-[#A89F91] mb-1">Registered Email *</label>
+                        <input
+                          type="email"
+                          required
+                          placeholder="user@example.com"
+                          value={registerForm.email}
+                          onChange={(e) => setRegisterForm({ ...registerForm, email: e.target.value })}
+                          className="w-full px-3 py-2.5 rounded-xl bg-black border border-[#F4F1EA]/15 text-[#F4F1EA] font-mono placeholder-[#A89F91]/50 focus:outline-none focus:border-[#FF7A1A]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-mono uppercase text-[#A89F91] mb-1">Password *</label>
+                        <input
+                          type="password"
+                          required
+                          minLength={4}
+                          placeholder="Min 4 characters"
+                          value={registerForm.password}
+                          onChange={(e) => setRegisterForm({ ...registerForm, password: e.target.value })}
+                          className="w-full px-3 py-2.5 rounded-xl bg-black border border-[#F4F1EA]/15 text-[#F4F1EA] placeholder-[#A89F91]/50 focus:outline-none focus:border-[#FF7A1A]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-mono uppercase text-[#A89F91] mb-1">Phone *</label>
+                        <input
+                          type="tel"
+                          required
+                          placeholder="7-15 digit phone"
+                          value={registerForm.phone}
+                          onChange={(e) => setRegisterForm({ ...registerForm, phone: e.target.value })}
+                          className="w-full px-3 py-2.5 rounded-xl bg-black border border-[#F4F1EA]/15 text-[#F4F1EA] font-mono placeholder-[#A89F91]/50 focus:outline-none focus:border-[#FF7A1A]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-mono uppercase text-[#A89F91] mb-1">Roll Number</label>
+                        <input
+                          type="text"
+                          placeholder="Optional"
+                          value={registerForm.rollNumber}
+                          onChange={(e) => setRegisterForm({ ...registerForm, rollNumber: e.target.value })}
+                          className="w-full px-3 py-2.5 rounded-xl bg-black border border-[#F4F1EA]/15 text-[#F4F1EA] font-mono placeholder-[#A89F91]/50 focus:outline-none focus:border-[#FF7A1A]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-mono uppercase text-[#A89F91] mb-1">Bag ID (Optional)</label>
+                        <input
+                          type="text"
+                          placeholder="Auto-generated if blank"
+                          value={registerForm.bagId}
+                          onChange={(e) => setRegisterForm({ ...registerForm, bagId: e.target.value })}
+                          className="w-full px-3 py-2.5 rounded-xl bg-black border border-[#F4F1EA]/15 text-[#F4F1EA] font-mono uppercase placeholder-[#A89F91]/50 focus:outline-none focus:border-[#FF7A1A]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-mono uppercase text-[#A89F91] mb-1">Campus *</label>
+                        <select
+                          required
+                          value={registerForm.campusName}
+                          onChange={(e) => setRegisterForm({
+                            ...registerForm,
+                            campusName: e.target.value,
+                            residenceName: '',
+                          })}
+                          className="w-full px-3 py-2.5 rounded-xl bg-black border border-[#F4F1EA]/15 text-[#F4F1EA] focus:outline-none focus:border-[#FF7A1A] cursor-pointer"
+                        >
+                          <option value="" disabled>Select campus</option>
+                          {campusesMeta.map((c) => (
+                            <option key={c.campus_name} value={c.campus_name}>{c.campus_name}</option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-mono uppercase text-[#A89F91] mb-1">Residence *</label>
+                        <select
+                          required
+                          value={registerForm.residenceName}
+                          onChange={(e) => setRegisterForm({ ...registerForm, residenceName: e.target.value })}
+                          className="w-full px-3 py-2.5 rounded-xl bg-black border border-[#F4F1EA]/15 text-[#F4F1EA] focus:outline-none focus:border-[#FF7A1A] cursor-pointer"
+                        >
+                          <option value="" disabled>Select residence</option>
+                          {availableResidences.map((r) => (
+                            <option key={r} value={r}>{r}</option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-mono uppercase text-[#A89F91] mb-1">Room No.</label>
+                        <input
+                          type="text"
+                          placeholder="Optional"
+                          value={registerForm.roomNumber}
+                          onChange={(e) => setRegisterForm({ ...registerForm, roomNumber: e.target.value })}
+                          className="w-full px-3 py-2.5 rounded-xl bg-black border border-[#F4F1EA]/15 text-[#F4F1EA] font-mono placeholder-[#A89F91]/50 focus:outline-none focus:border-[#FF7A1A]"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-2 lg:col-span-3">
+                        <label className="block text-[10px] font-mono uppercase text-[#A89F91] mb-1">Subscription Plan *</label>
+                        <select
+                          required
+                          value={registerForm.plan}
+                          onChange={(e) => setRegisterForm({ ...registerForm, plan: e.target.value })}
+                          className="w-full px-3 py-2.5 rounded-xl bg-black border border-[#F4F1EA]/15 text-[#F4F1EA] focus:outline-none focus:border-[#FF7A1A] cursor-pointer"
+                        >
+                          <option value="" disabled>Select subscription plan</option>
+                          {plansMeta.map((pl) => (
+                            <option key={pl.plan_name} value={pl.plan_name}>{pl.plan_name}</option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2.5 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowRegisterUser(false);
+                          setRegisterError(null);
+                        }}
+                        className="px-4 py-2 rounded-full border border-[#F4F1EA]/20 text-[#DCD2C4] font-mono hover:text-[#F4F1EA] transition cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={registerSubmitting}
+                        className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-[#FF7A1A] hover:bg-[#ff8c38] text-black font-display font-bold transition cursor-pointer disabled:opacity-50"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        <span>{registerSubmitting ? 'Registering User...' : 'Create User Account'}</span>
+                      </button>
+                    </div>
+                  </form>
+                )}
 
                 {customers.length === 0 ? (
                   <div className="p-8 rounded-2xl bg-[#09090B] border border-[#F4F1EA]/12 text-center text-xs font-mono text-[#A89F91]">
@@ -909,38 +1247,83 @@ export default function AdminWorkspace({
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {customers.map((c) => (
-                      <div
-                        key={c.customer_id}
-                        className="p-4 rounded-2xl bg-[#09090B] border border-[#F4F1EA]/12 space-y-2.5 text-xs"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono font-bold text-[#F4F1EA]">Reg ID #{c.registered_id}</span>
-                          <span className="px-2.5 py-0.5 rounded-full bg-[#FF7A1A]/15 border border-[#FF7A1A]/35 font-mono text-[10px] font-bold text-[#FF7A1A]">
-                            {c.bag_id}
-                          </span>
+                    {customers.map((c) => {
+                      const isConfirmDeleteUser = confirmDeleteCustomerId === c.customer_id;
+                      const isUserBusy = busyCustomerId === c.customer_id;
+                      return (
+                        <div
+                          key={c.customer_id}
+                          className="p-4 rounded-2xl bg-[#09090B] border border-[#F4F1EA]/12 space-y-2.5 text-xs flex flex-col justify-between"
+                        >
+                          <div className="space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono font-bold text-[#F4F1EA]">Reg ID #{c.registered_id}</span>
+                              <span className="px-2.5 py-0.5 rounded-full bg-[#FF7A1A]/15 border border-[#FF7A1A]/35 font-mono text-[10px] font-bold text-[#FF7A1A]">
+                                {c.bag_id}
+                              </span>
+                            </div>
+                            <div>
+                              <p className="text-sm font-display font-bold text-[#F4F1EA]">{c.name}</p>
+                              <p className="text-[11px] font-mono text-[#DCD2C4]/75 break-all">{c.email}</p>
+                            </div>
+                            <div className="pt-2 border-t border-[#F4F1EA]/10 space-y-1 text-[11px] text-[#A89F91] font-mono">
+                              <p>Phone: {c.phone}</p>
+                              {c.roll_number && <p>Roll No: {c.roll_number}</p>}
+                              <p>
+                                Location: {c.campus_name} · {c.residence_name}
+                                {c.room_number ? ` (${c.room_number})` : ''}
+                              </p>
+                              <p>
+                                Plan: {c.plan_name || 'No active plan'}
+                                {c.plan_name
+                                  ? c.cycles_total === null
+                                    ? ' · Unlimited'
+                                    : ` · ${c.cycles_left ?? 0}/${c.cycles_total} left`
+                                  : ''}
+                              </p>
+                            </div>
+                          </div>
+
+                          {isAdminRole && (
+                            <div className="pt-2 border-t border-[#F4F1EA]/10 flex items-center justify-end gap-2">
+                              {isConfirmDeleteUser ? (
+                                <>
+                                  <span className="text-[10px] font-mono text-red-400 mr-auto">
+                                    Delete user &amp; orders?
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={isUserBusy}
+                                    onClick={() => handleDeleteCustomer(c.customer_id)}
+                                    className="px-2.5 py-1 rounded-lg bg-red-500 text-white text-[11px] font-mono font-bold hover:bg-red-600 transition cursor-pointer disabled:opacity-50"
+                                  >
+                                    {isUserBusy ? 'Deleting...' : 'Confirm'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isUserBusy}
+                                    onClick={() => setConfirmDeleteCustomerId(null)}
+                                    className="px-2.5 py-1 rounded-lg border border-[#F4F1EA]/15 text-[#A89F91] text-[11px] font-mono hover:text-[#F4F1EA] transition cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={isUserBusy}
+                                  onClick={() => setConfirmDeleteCustomerId(c.customer_id)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-red-500/35 bg-red-500/10 text-red-400 text-[11px] font-mono hover:bg-red-500/20 transition cursor-pointer disabled:opacity-40"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Delete User</span>
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </div>
-                        <div>
-                          <p className="text-sm font-display font-bold text-[#F4F1EA]">{c.name}</p>
-                          <p className="text-[11px] font-mono text-[#DCD2C4]/75 break-all">{c.email}</p>
-                        </div>
-                        <div className="pt-2 border-t border-[#F4F1EA]/10 space-y-1 text-[11px] text-[#A89F91] font-mono">
-                          <p>Phone: {c.phone}</p>
-                          <p>
-                            Location: {c.campus_name} · {c.residence_name}
-                            {c.room_number ? ` (${c.room_number})` : ''}
-                          </p>
-                          <p>
-                            Plan: {c.plan_name || 'No active plan'}
-                            {c.plan_name
-                              ? c.cycles_total === null
-                                ? ' · Unlimited'
-                                : ` · ${c.cycles_left ?? 0}/${c.cycles_total} left`
-                              : ''}
-                          </p>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
