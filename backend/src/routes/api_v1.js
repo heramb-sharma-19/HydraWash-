@@ -260,7 +260,17 @@ router.post('/book', async (req, res) => {
     }
 
     // Validate lines and compute exact unit_price, subtotal, totalCount, and totalAmount
-    const { lines, totalCount, totalAmount } = await buildOrderLines(conn, items, { maxQty: 100 });
+    let defaultServiceId = Number(process.env.DEFAULT_SERVICE_ID) || 0;
+    if (!defaultServiceId) {
+      const [[firstSvc]] = await conn.query(
+        'SELECT service_id FROM service WHERE is_active = TRUE ORDER BY service_id LIMIT 1'
+      );
+      defaultServiceId = Number(firstSvc?.service_id) || 1;
+    }
+    const { lines, totalCount, totalAmount } = await buildOrderLines(conn, items, {
+      defaultServiceId,
+      maxQty: 100,
+    });
 
     let orderId = null;
     let orderCode = null;

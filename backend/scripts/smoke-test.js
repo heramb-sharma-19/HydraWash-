@@ -115,6 +115,14 @@ function check(name, cond, extra = '') {
     check('submit order (Sweatpants x3, T Shirt x1)', r.status === 201 && r.data.total_count === 4 && r.data.status === 'Created', JSON.stringify(r.data));
     const code = r.data && r.data.order_code;
 
+    r = await call('POST', '/api/book', {
+      bag_id: bagId,
+      delivery_type: 'Hostel Counter Desk',
+      payment_mode: 'direct',
+      items: [{ item_id: 8, quantity: 2 }],
+    }, T);
+    check('book drop-off works without service_id and returns QR payload', r.status === 201 && r.data.total_count === 2 && Boolean(r.data.qr_payload), JSON.stringify(r.data));
+
     r = await call('GET', '/api/me/home', null, T);
     check('quota went up by 1', r.data.quota.cycles_used === usedBefore + 1);
     r = await call('GET', '/api/orders/' + code, null, T);

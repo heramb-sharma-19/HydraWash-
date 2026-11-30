@@ -78,7 +78,6 @@ const EMPTY_COMPLAINT_FORM = {
 }
 
 const EMPTY_BOOK_FORM = {
-  serviceId: '',
   itemId: '',
   quantity: '',
   basket: [],
@@ -97,7 +96,7 @@ function getInitials(name) {
     .join('') || 'U'
 }
 
-export default function HeroFactory({ services = [], stats = null, onRefreshStats }) {
+export default function HeroFactory({ stats = null, onRefreshStats }) {
   const [interfaceMode, setInterfaceMode] = useState(() => (
     typeof window !== 'undefined' && window.location.hash === '#admin' ? 'admin' : 'user'
   )) // 'user' | 'admin'
@@ -354,14 +353,9 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
 
   function handleAddToBasket() {
     setBookError(null)
-    const serviceIdNum = Number(bookForm.serviceId)
     const itemIdNum = Number(bookForm.itemId)
     const qtyNum = Number(bookForm.quantity)
 
-    if (!serviceIdNum) {
-      setBookError('Please select a Care Service first.')
-      return
-    }
     if (!itemIdNum) {
       setBookError('Please select a Garment Item.')
       return
@@ -371,11 +365,10 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
       return
     }
 
-    const svcObj = services?.find((s) => Number(s.service_id) === serviceIdNum)
     const itemObj = itemsCatalog.find((i) => Number(i.item_id) === itemIdNum)
 
     setBookForm((prev) => {
-      const idx = prev.basket.findIndex((b) => b.item_id === itemIdNum && b.service_id === serviceIdNum)
+      const idx = prev.basket.findIndex((b) => b.item_id === itemIdNum)
       let nextBasket
       if (idx >= 0) {
         nextBasket = prev.basket.map((b, i) => (i === idx ? { ...b, quantity: b.quantity + qtyNum } : b))
@@ -384,10 +377,8 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
           ...prev.basket,
           {
             item_id: itemIdNum,
-            service_id: serviceIdNum,
             quantity: qtyNum,
             item_name: itemObj?.item_name || `Item #${itemIdNum}`,
-            service_name: svcObj?.service_name || `Service #${serviceIdNum}`,
           },
         ]
       }
@@ -413,23 +404,16 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
     }
 
     // Build items array from basket + any filled active row
-    let submitItems = bookForm.basket.map((b) => ({
+    const submitItems = bookForm.basket.map((b) => ({
       item_id: b.item_id,
-      service_id: b.service_id,
       quantity: b.quantity,
       item_name: b.item_name,
-      service_name: b.service_name,
     }))
 
     const hasPartialSelection = Boolean(bookForm.itemId || bookForm.quantity)
     if (submitItems.length === 0 || hasPartialSelection) {
-      const sId = Number(bookForm.serviceId)
       const iId = Number(bookForm.itemId)
       const qty = Number(bookForm.quantity)
-      if (!sId) {
-        setBookError('Please select a Care Service.')
-        return
-      }
       if (!iId) {
         setBookError('Please select a Garment Item.')
         return
@@ -438,14 +422,11 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
         setBookError('Please enter a valid quantity (1–100).')
         return
       }
-      const svcObj = services?.find((s) => Number(s.service_id) === sId)
       const itemObj = itemsCatalog.find((i) => Number(i.item_id) === iId)
       submitItems.push({
         item_id: iId,
-        service_id: sId,
         quantity: qty,
         item_name: itemObj?.item_name || 'Garments',
-        service_name: svcObj?.service_name || 'Selected Care',
       })
     }
 
@@ -465,7 +446,7 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
         delivery_type: bookForm.deliveryType,
         payment_mode: bookForm.paymentMode,
         notes: bookForm.notes.trim(),
-        items: submitItems.map(({ item_id, service_id, quantity }) => ({ item_id, service_id, quantity })),
+        items: submitItems.map(({ item_id, quantity }) => ({ item_id, quantity })),
       })
 
       const cycleLabel = bookForm.paymentMode === 'subscription'
@@ -480,7 +461,6 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
         bagId: data.bag_id,
         qrPayload: data.qr_payload || `HYDRAWASH|${data.order_code}|${data.bag_id}`,
         status: data.status,
-        serviceName: submitItems.length === 1 ? submitItems[0].service_name : `${submitItems.length} care selections`,
         itemName: submitItems.map((x) => `${x.quantity}× ${x.item_name}`).join(', '),
         totalCount: data.total_count,
         deliveryType: data.delivery_type,
@@ -1950,10 +1930,6 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
                             <span className="text-[#DCD2C4]/70">Bag ID</span>
                             <span className="font-mono font-bold text-[#22C55E]">{bookSuccess.bagId}</span>
                           </div>
-                          <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10">
-                            <span className="text-[#DCD2C4]/70">Service</span>
-                            <span className="font-medium text-[#F4F1EA]">{bookSuccess.serviceName}</span>
-                          </div>
                           <div className="flex items-center justify-between pb-2 border-b border-[#F4F1EA]/10 gap-3">
                             <span className="text-[#DCD2C4]/70">Items</span>
                             <span className="font-mono text-[#F4F1EA] text-right">{bookSuccess.totalCount} ({bookSuccess.itemName})</span>
@@ -2041,38 +2017,6 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
                             />
                           </div>
 
-                          <div>
-                            <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
-                              Care Service *
-                            </label>
-                            {services && services.length > 0 ? (
-                              <div className="grid grid-cols-2 gap-2">
-                                {services.map((s) => (
-                                  <button
-                                    key={s.service_id}
-                                    type="button"
-                                    onClick={() => setBookForm({ ...bookForm, serviceId: s.service_id })}
-                                    className={`p-2.5 rounded-xl border text-xs cursor-pointer transition flex flex-col justify-between text-left ${
-                                      Number(bookForm.serviceId) === s.service_id
-                                        ? 'border-[#FF7A1A] bg-[#FF7A1A]/10 text-[#F4F1EA]'
-                                        : 'border-[#F4F1EA]/10 bg-[#141416] text-[#DCD2C4]/70 hover:border-[#F4F1EA]/30'
-                                    }`}
-                                  >
-                                    <div className="flex items-center justify-between mb-1 w-full">
-                                      <span className="font-semibold">{s.service_name}</span>
-                                      <span className="font-mono text-[#FF7A1A] font-bold text-[11px]">{s.price}</span>
-                                    </div>
-                                    <span className="text-[10px] text-[#A89F91] line-clamp-1">{s.description}</span>
-                                  </button>
-                                ))}
-                              </div>
-                            ) : (
-                              <div className="p-3 rounded-xl bg-[#141416] border border-[#F4F1EA]/10 text-xs font-mono text-[#A89F91]">
-                                Connect backend to load care services.
-                              </div>
-                            )}
-                          </div>
-
                           <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
                             <div className="sm:col-span-6">
                               <label className="block text-[11px] font-mono uppercase text-[#DCD2C4]/70 mb-1.5">
@@ -2128,10 +2072,9 @@ export default function HeroFactory({ services = [], stats = null, onRefreshStat
                               </span>
                               <div className="space-y-1">
                                 {bookForm.basket.map((b, idx) => (
-                                  <div key={`${b.item_id}-${b.service_id}`} className="flex items-center justify-between text-xs px-2.5 py-1.5 rounded-lg bg-[#141416]">
+                                  <div key={b.item_id} className="flex items-center justify-between text-xs px-2.5 py-1.5 rounded-lg bg-[#141416]">
                                     <span className="text-[#F4F1EA]">
-                                      <strong className="font-mono text-[#FF7A1A]">{b.quantity}×</strong> {b.item_name}{' '}
-                                      <span className="text-[#A89F91]">({b.service_name})</span>
+                                      <strong className="font-mono text-[#FF7A1A]">{b.quantity}×</strong> {b.item_name}
                                     </span>
                                     <button
                                       type="button"
