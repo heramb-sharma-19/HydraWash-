@@ -632,13 +632,13 @@ export default function HeroFactory({ stats = null, onRefreshStats }) {
 
       {/* ── Liquid Glass Floating Navigation Bar ─────────────────────────── */}
       <motion.div
-        className="fixed top-3 sm:top-5 left-0 right-0 z-50 px-3 sm:px-6 pointer-events-none flex flex-col items-center"
+        className="fixed top-4 sm:top-5 left-0 right-0 z-50 px-3 sm:px-6 pointer-events-none flex flex-col items-center"
         initial={{ y: -80, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }}
         transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
       >
         <header
-          className={`pointer-events-auto w-full max-w-5xl rounded-full liquid-glass liquid-glass-sheen transition-all duration-300 px-3.5 sm:px-6 py-2 sm:py-3 flex items-center justify-between ${
+          className={`pointer-events-auto w-full max-w-5xl rounded-full liquid-glass liquid-glass-sheen transition-all duration-300 px-4 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between ${
             scrolled ? 'shadow-[0_25px_60px_-15px_rgba(0,0,0,0.95)]' : ''
           }`}
         >
@@ -647,7 +647,7 @@ export default function HeroFactory({ stats = null, onRefreshStats }) {
               <img
                 src="/logo.png"
                 alt="HydraWash"
-                className="h-8 sm:h-10 md:h-11 w-auto object-contain transition-transform duration-300 group-hover:scale-105 drop-shadow-[0_0_14px_rgba(255,122,26,0.35)]"
+                className="h-9 sm:h-10 md:h-11 w-auto object-contain transition-transform duration-300 group-hover:scale-105 drop-shadow-[0_0_14px_rgba(255,122,26,0.35)]"
               />
             </a>
 
@@ -830,9 +830,9 @@ export default function HeroFactory({ stats = null, onRefreshStats }) {
       </motion.div>
 
       {/* ── SECTION 1: HERO SECTION ───────────────────────────────────────── */}
-      <section className="pointer-events-none relative z-10 lg:min-h-screen flex items-center pt-24 pb-10 sm:pt-28 sm:pb-14 lg:py-0 px-4 sm:px-8 max-w-7xl mx-auto">
+      <section className="pointer-events-none relative z-10 lg:min-h-screen flex items-center pt-24 pb-10 sm:pt-28 sm:pb-16 px-5 sm:px-8 max-w-7xl mx-auto">
         <div className="w-full flex flex-col lg:flex-row items-center">
-          <div className="pointer-events-auto lg:w-1/2 max-w-2xl py-4 sm:py-8 w-full">
+          <div className="pointer-events-auto w-full lg:w-1/2 max-w-2xl py-4 sm:py-8">
             <motion.div
               initial={{ opacity: 0, y: 10 }}
               animate={heroInView ? { opacity: 1, y: 0 } : {}}
@@ -870,13 +870,13 @@ export default function HeroFactory({ stats = null, onRefreshStats }) {
             </motion.div>
 
             <motion.h1
-              className="text-[2.1rem] sm:text-5xl lg:text-[3.8rem] font-display font-extrabold leading-[1.08] tracking-tight text-[#F4F1EA] mb-5 sm:mb-6"
+              className="text-[2.15rem] sm:text-5xl lg:text-[3.8rem] font-display font-extrabold leading-[1.08] tracking-tight text-[#F4F1EA] mb-5 sm:mb-6"
               initial={{ opacity: 0, y: 20 }}
               animate={heroInView ? { opacity: 1, y: 0 } : {}}
               transition={{ duration: 0.6, delay: 0.2, ease: [0.16, 1, 0.3, 1] }}
             >
               From dirty bag to fresh clothes,{' '}
-              <span className="relative inline-block sm:whitespace-nowrap">
+              <span className="relative sm:whitespace-nowrap">
                 <span className="relative z-10 text-gradient-mono">on autopilot.</span>
                 <motion.span
                   className="absolute bottom-1.5 left-0 right-0 h-[3px] bg-[#FF7A1A] shadow-[0_0_10px_#FF7A1A] rounded-full -z-0"

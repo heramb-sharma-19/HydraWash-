@@ -427,7 +427,7 @@ export default function AdminWorkspace({
     <div data-admin-workspace="true" className="min-h-screen bg-black text-[#F4F1EA] font-body selection:bg-[#FF7A1A] selection:text-black">
       {/* Top Bar synced with website theme (No 3D models) */}
       <header className="sticky top-0 z-40 border-b border-[#F4F1EA]/12 bg-[#09090B]/95 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-3 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+        <div className="max-w-7xl mx-auto px-4 sm:px-8 py-3 sm:py-3.5 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <img src="/logo.png" alt="HydraWash" className="h-8 sm:h-9 w-auto object-contain flex-shrink-0" />
             <div className="min-w-0">
@@ -447,7 +447,7 @@ export default function AdminWorkspace({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap">
             {/* Hero / Mode Toggle Switch */}
             <div
               className="inline-flex items-center p-1 rounded-full bg-black border border-[#F4F1EA]/15"
@@ -459,7 +459,8 @@ export default function AdminWorkspace({
                 onClick={onSwitchToUser}
                 className="px-2.5 sm:px-3.5 py-1.5 rounded-full text-[11px] sm:text-xs font-mono text-[#DCD2C4] hover:text-[#F4F1EA] transition cursor-pointer"
               >
-                User UI
+                <span className="sm:hidden">User</span>
+                <span className="hidden sm:inline">User Interface</span>
               </button>
               <button
                 type="button"
@@ -467,7 +468,8 @@ export default function AdminWorkspace({
                 className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-full text-[11px] sm:text-xs font-mono font-bold bg-[#FF7A1A] text-black shadow-sm cursor-default"
               >
                 <ArrowLeftRight className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-                <span>Admin</span>
+                <span className="sm:hidden">Admin</span>
+                <span className="hidden sm:inline">Admin Interface</span>
               </button>
             </div>
 
@@ -870,7 +872,7 @@ export default function AdminWorkspace({
                 {/* Right Pane: Clicked Order Details (User Details + Clothes Selected) */}
                 <aside
                   ref={orderDetailRef}
-                  className="lg:col-span-5 p-4 sm:p-6 rounded-2xl bg-[#09090B] border border-[#F4F1EA]/15 lg:sticky lg:top-24"
+                  className="lg:col-span-5 p-5 sm:p-6 rounded-2xl bg-[#09090B] border border-[#F4F1EA]/15 lg:sticky lg:top-24"
                 >
                   {detailLoading ? (
                     <div className="py-12 text-center text-xs font-mono text-[#A89F91]">
