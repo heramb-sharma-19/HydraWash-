@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   QrCode,
   Users,
@@ -117,11 +118,12 @@ export default function AdminWorkspace({
   const [confirmDeleteCode, setConfirmDeleteCode] = useState(null);
   const [busyOrderCode, setBusyOrderCode] = useState(null);
 
-  // QR Scanner modal/panel state
+  // QR Scanner popup modal state
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scanningBusy, setScanningBusy] = useState(false);
   const [scanResult, setScanResult] = useState(null);
   const [scanError, setScanError] = useState(null);
+  const orderDetailRef = useRef(null);
 
   // Inline Staff Login Form when not signed in
   const [loginForm, setLoginForm] = useState({ email: '', password: '' });
@@ -212,10 +214,29 @@ export default function AdminWorkspace({
     return () => window.removeEventListener('storage', onStorageSync);
   }, []);
 
+  useEffect(() => {
+    if (!scannerOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setScannerOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [scannerOpen]);
+
   const handleSelectOrder = async (orderCode) => {
     setSelectedOrderCode(orderCode);
     setDetailLoading(true);
     setActionError(null);
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setTimeout(() => {
+        orderDetailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 60);
+    }
     try {
       const detail = await fetchAdminOrderDetail(orderCode);
       setSelectedOrderDetail(detail);
@@ -406,27 +427,27 @@ export default function AdminWorkspace({
     <div data-admin-workspace="true" className="min-h-screen bg-black text-[#F4F1EA] font-body selection:bg-[#FF7A1A] selection:text-black">
       {/* Top Bar synced with website theme (No 3D models) */}
       <header className="sticky top-0 z-40 border-b border-[#F4F1EA]/12 bg-[#09090B]/95 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-4 sm:px-8 py-3.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <img src="/logo.png" alt="HydraWash" className="h-9 w-auto object-contain" />
-            <div>
+        <div className="max-w-7xl mx-auto px-3 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <img src="/logo.png" alt="HydraWash" className="h-8 sm:h-9 w-auto object-contain flex-shrink-0" />
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="font-display font-extrabold text-base tracking-tight text-[#F4F1EA]">
+                <span className="font-display font-extrabold text-sm sm:text-base tracking-tight text-[#F4F1EA] truncate">
                   Admin Interface
                 </span>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-[#FF7A1A]/15 border border-[#FF7A1A]/35 text-[#FF7A1A]">
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-[#FF7A1A]/15 border border-[#FF7A1A]/35 text-[#FF7A1A] flex-shrink-0">
                   {stats ? 'DB Synced' : 'Live'}
                 </span>
               </div>
               {staffSession && (
-                <p className="text-[11px] font-mono text-[#A89F91]">
+                <p className="text-[11px] font-mono text-[#A89F91] truncate">
                   {staffSession.name} · {staffSession.role}
                 </p>
               )}
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap">
             {/* Hero / Mode Toggle Switch */}
             <div
               className="inline-flex items-center p-1 rounded-full bg-black border border-[#F4F1EA]/15"
@@ -436,17 +457,17 @@ export default function AdminWorkspace({
               <button
                 type="button"
                 onClick={onSwitchToUser}
-                className="px-3.5 py-1.5 rounded-full text-xs font-mono text-[#DCD2C4] hover:text-[#F4F1EA] transition cursor-pointer"
+                className="px-2.5 sm:px-3.5 py-1.5 rounded-full text-[11px] sm:text-xs font-mono text-[#DCD2C4] hover:text-[#F4F1EA] transition cursor-pointer"
               >
-                User Interface
+                User UI
               </button>
               <button
                 type="button"
                 aria-pressed="true"
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-mono font-bold bg-[#FF7A1A] text-black shadow-sm cursor-default"
+                className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-full text-[11px] sm:text-xs font-mono font-bold bg-[#FF7A1A] text-black shadow-sm cursor-default"
               >
-                <ArrowLeftRight className="w-3.5 h-3.5" />
-                <span>Admin Interface</span>
+                <ArrowLeftRight className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                <span>Admin</span>
               </button>
             </div>
 
@@ -454,7 +475,7 @@ export default function AdminWorkspace({
               <button
                 type="button"
                 onClick={handleStaffLogout}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-red-500/35 text-red-400 text-xs font-mono hover:bg-red-500/10 transition cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-full border border-red-500/35 text-red-400 text-[11px] sm:text-xs font-mono hover:bg-red-500/10 transition cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 <span>Sign Out</span>
@@ -596,26 +617,15 @@ export default function AdminWorkspace({
                   onClick={() => {
                     setScanError(null);
                     setScanResult(null);
-                    setScannerOpen((prev) => !prev);
+                    setScannerOpen(true);
                   }}
                   className="w-full py-2.5 px-4 rounded-xl bg-[#FF7A1A] hover:bg-[#ff8c38] text-black text-xs font-display font-bold transition flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <QrCode className="w-4 h-4" />
-                  <span>{scannerOpen ? 'Hide Scan QR' : 'Scan QR'}</span>
+                  <span>Scan QR</span>
                 </button>
               </div>
             </section>
-
-            {/* ── QR SCANNER PANEL ─────────────────────────────────────────── */}
-            {scannerOpen && (
-              <QrScannerPanel
-                onDetected={handleQrDetected}
-                onClose={() => setScannerOpen(false)}
-                scanningBusy={scanningBusy}
-                scanResult={scanResult}
-                scanError={scanError}
-              />
-            )}
 
             {/* ── BANNERS ──────────────────────────────────────────────────── */}
             {actionError && (
@@ -739,7 +749,7 @@ export default function AdminWorkspace({
                               <button
                                 type="button"
                                 onClick={() => handleSelectOrder(ord.order_code)}
-                                className="flex-1 min-w-[200px] text-left flex flex-wrap items-center gap-3 cursor-pointer"
+                                className="flex-1 min-w-0 w-full sm:w-auto text-left flex flex-wrap items-center gap-2 sm:gap-3 cursor-pointer"
                               >
                                 <span className="px-2.5 py-1 rounded-lg bg-black border border-[#F4F1EA]/15 font-mono text-xs font-bold text-[#F4F1EA]">
                                   Reg ID #{ord.registered_id}
@@ -858,7 +868,10 @@ export default function AdminWorkspace({
                 </div>
 
                 {/* Right Pane: Clicked Order Details (User Details + Clothes Selected) */}
-                <aside className="lg:col-span-5 p-5 sm:p-6 rounded-2xl bg-[#09090B] border border-[#F4F1EA]/15 sticky top-24">
+                <aside
+                  ref={orderDetailRef}
+                  className="lg:col-span-5 p-4 sm:p-6 rounded-2xl bg-[#09090B] border border-[#F4F1EA]/15 lg:sticky lg:top-24"
+                >
                   {detailLoading ? (
                     <div className="py-12 text-center text-xs font-mono text-[#A89F91]">
                       Loading full order details...
@@ -1383,6 +1396,43 @@ export default function AdminWorkspace({
           </div>
         )}
       </main>
+
+      {/* ── QR SCANNER POPUP MODAL ─────────────────────────────────────────── */}
+      {typeof document !== 'undefined' && scannerOpen && createPortal(
+        <div
+          id="hydrawash-qr-scanner-portal"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Scan Customer QR Code"
+          style={{ position: 'fixed', inset: 0, zIndex: 999999 }}
+          className="fixed inset-0 z-[999999] overflow-y-auto overflow-x-hidden"
+        >
+          <div
+            className="fixed inset-0 bg-black/85 backdrop-blur-md"
+            onClick={() => setScannerOpen(false)}
+          />
+          <div className="min-h-full flex items-center justify-center p-4 sm:p-6 relative z-10 pointer-events-none">
+            <div
+              className="pointer-events-auto relative z-10 w-full max-w-lg my-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <QrScannerPanel
+                autoStart={true}
+                onDetected={handleQrDetected}
+                onResetScan={() => {
+                  setScanError(null);
+                  setScanResult(null);
+                }}
+                onClose={() => setScannerOpen(false)}
+                scanningBusy={scanningBusy}
+                scanResult={scanResult}
+                scanError={scanError}
+              />
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
     </div>
   );
 }

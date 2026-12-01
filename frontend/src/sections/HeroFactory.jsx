@@ -157,8 +157,24 @@ export default function HeroFactory({ stats = null, onRefreshStats }) {
   const [bookSuccess, setBookSuccess] = useState(null)
   const [bookError, setBookError] = useState(null)
 
+  // Only mount heavy 3D scene on desktop viewports (>= 1024px)
+  const [isDesktopView, setIsDesktopView] = useState(() => (
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 1024px)').matches
+      : true
+  ))
+
   const heroRef = useRef(null)
   const heroInView = useInView(heroRef, { once: true, margin: '-60px 0px' })
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mq = window.matchMedia('(min-width: 1024px)')
+    const sync = () => setIsDesktopView(mq.matches)
+    sync()
+    mq.addEventListener('change', sync)
+    return () => mq.removeEventListener('change', sync)
+  }, [])
 
   const loadCustomerPortalData = useCallback(async (filters = { status: '', q: '' }) => {
     try {
@@ -606,30 +622,32 @@ export default function HeroFactory({ stats = null, onRefreshStats }) {
       ref={heroRef}
       className="relative min-h-screen bg-black text-[#F4F1EA] font-body overflow-x-hidden selection:bg-[#FF7A1A] selection:text-black"
     >
-      {/* ── Fixed 3D Machine Layer in Hero Viewport ──────────────────────── */}
-      <div className="absolute top-0 left-0 right-0 h-screen z-0 pointer-events-auto bg-black">
-        <AgenticFactory3D embed={true} height="100vh" />
-        <div className="absolute bottom-0 left-0 right-0 h-44 bg-gradient-to-b from-transparent via-black/80 to-black pointer-events-none z-10" />
-      </div>
+      {/* ── Fixed 3D Machine Layer in Hero Viewport (Desktop Only) ───────── */}
+      {isDesktopView && (
+        <div className="hidden lg:block absolute top-0 left-0 right-0 h-screen z-0 pointer-events-auto bg-black">
+          <AgenticFactory3D embed={true} height="100vh" />
+          <div className="absolute bottom-0 left-0 right-0 h-44 bg-gradient-to-b from-transparent via-black/80 to-black pointer-events-none z-10" />
+        </div>
+      )}
 
       {/* ── Liquid Glass Floating Navigation Bar ─────────────────────────── */}
       <motion.div
-        className="fixed top-5 left-0 right-0 z-50 px-4 sm:px-6 pointer-events-none flex flex-col items-center"
+        className="fixed top-3 sm:top-5 left-0 right-0 z-50 px-3 sm:px-6 pointer-events-none flex flex-col items-center"
         initial={{ y: -80, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }}
         transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
       >
         <header
-          className={`pointer-events-auto w-full max-w-5xl rounded-full liquid-glass liquid-glass-sheen transition-all duration-300 px-4 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between ${
+          className={`pointer-events-auto w-full max-w-5xl rounded-full liquid-glass liquid-glass-sheen transition-all duration-300 px-3.5 sm:px-6 py-2 sm:py-3 flex items-center justify-between ${
             scrolled ? 'shadow-[0_25px_60px_-15px_rgba(0,0,0,0.95)]' : ''
           }`}
         >
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <a href="#" className="flex items-center group" aria-label="HydraWash Home">
               <img
                 src="/logo.png"
                 alt="HydraWash"
-                className="h-9 sm:h-10 md:h-11 w-auto object-contain transition-transform duration-300 group-hover:scale-105 drop-shadow-[0_0_14px_rgba(255,122,26,0.35)]"
+                className="h-8 sm:h-10 md:h-11 w-auto object-contain transition-transform duration-300 group-hover:scale-105 drop-shadow-[0_0_14px_rgba(255,122,26,0.35)]"
               />
             </a>
 
@@ -812,16 +830,16 @@ export default function HeroFactory({ stats = null, onRefreshStats }) {
       </motion.div>
 
       {/* ── SECTION 1: HERO SECTION ───────────────────────────────────────── */}
-      <section className="pointer-events-none relative z-10 min-h-screen flex items-center pt-28 pb-16 px-5 sm:px-8 max-w-7xl mx-auto">
+      <section className="pointer-events-none relative z-10 lg:min-h-screen flex items-center pt-24 pb-10 sm:pt-28 sm:pb-14 lg:py-0 px-4 sm:px-8 max-w-7xl mx-auto">
         <div className="w-full flex flex-col lg:flex-row items-center">
-          <div className="pointer-events-auto lg:w-1/2 max-w-2xl py-8">
+          <div className="pointer-events-auto lg:w-1/2 max-w-2xl py-4 sm:py-8 w-full">
             <motion.div
               initial={{ opacity: 0, y: 10 }}
               animate={heroInView ? { opacity: 1, y: 0 } : {}}
               transition={{ duration: 0.4, delay: 0.1 }}
-              className="inline-flex flex-wrap items-center gap-2.5 mb-6"
+              className="inline-flex flex-wrap items-center gap-2 sm:gap-2.5 mb-5 sm:mb-6"
             >
-              <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-[#F4F1EA]/20 bg-[#F4F1EA]/5 text-[#F4F1EA] text-xs font-semibold tracking-wide backdrop-blur-md">
+              <span className="inline-flex items-center gap-2 px-3 sm:px-3.5 py-1.5 rounded-full border border-[#F4F1EA]/20 bg-[#F4F1EA]/5 text-[#F4F1EA] text-[11px] sm:text-xs font-semibold tracking-wide backdrop-blur-md">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#FF7A1A] shadow-[0_0_8px_#FF7A1A] animate-pulse" />
                 Smart Laundry for Hostel Life
               </span>
@@ -852,13 +870,13 @@ export default function HeroFactory({ stats = null, onRefreshStats }) {
             </motion.div>
 
             <motion.h1
-              className="text-[2.6rem] sm:text-5xl lg:text-[3.8rem] font-display font-extrabold leading-[1.08] tracking-tight text-[#F4F1EA] mb-6"
+              className="text-[2.1rem] sm:text-5xl lg:text-[3.8rem] font-display font-extrabold leading-[1.08] tracking-tight text-[#F4F1EA] mb-5 sm:mb-6"
               initial={{ opacity: 0, y: 20 }}
               animate={heroInView ? { opacity: 1, y: 0 } : {}}
               transition={{ duration: 0.6, delay: 0.2, ease: [0.16, 1, 0.3, 1] }}
             >
               From dirty bag to fresh clothes,{' '}
-              <span className="relative whitespace-nowrap">
+              <span className="relative inline-block sm:whitespace-nowrap">
                 <span className="relative z-10 text-gradient-mono">on autopilot.</span>
                 <motion.span
                   className="absolute bottom-1.5 left-0 right-0 h-[3px] bg-[#FF7A1A] shadow-[0_0_10px_#FF7A1A] rounded-full -z-0"
@@ -929,11 +947,11 @@ export default function HeroFactory({ stats = null, onRefreshStats }) {
             </motion.ul>
           </div>
 
-          <div className="lg:w-1/2 min-h-[460px] pointer-events-none" />
+          <div className="hidden lg:block lg:w-1/2 min-h-[460px] pointer-events-none" />
         </div>
       </section>
 
-      <aside aria-label="3D model control tip" className="pointer-events-none fixed bottom-5 right-6 md:right-10 z-20 hidden md:flex items-center gap-2 px-4 py-2 rounded-full bg-black/80 border border-[#F4F1EA]/15 backdrop-blur-md text-xs text-[#DCD2C4]">
+      <aside aria-label="3D model control tip" className="pointer-events-none fixed bottom-5 right-6 md:right-10 z-20 hidden lg:flex items-center gap-2 px-4 py-2 rounded-full bg-black/80 border border-[#F4F1EA]/15 backdrop-blur-md text-xs text-[#DCD2C4]">
         <Compass className="h-4 w-4 text-[#FF7A1A] animate-spin-slow" />
         <span>Drag to rotate · Hover stations to inspect</span>
       </aside>
@@ -972,14 +990,14 @@ export default function HeroFactory({ stats = null, onRefreshStats }) {
 
           {/* Live Database Operations Card */}
           <div className="lg:w-1/2 w-full">
-            <div className="rounded-2xl border border-[#F4F1EA]/15 bg-[#0A0A0D]/95 backdrop-blur-2xl p-6 shadow-2xl">
-              <div className="flex items-center justify-between pb-4 border-b border-[#F4F1EA]/10 mb-5">
+            <div className="rounded-2xl border border-[#F4F1EA]/15 bg-[#0A0A0D]/95 backdrop-blur-2xl p-4 sm:p-6 shadow-2xl">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-[#F4F1EA]/10 mb-5">
                 <div className="flex items-center gap-1.5">
                   <div className="w-3 h-3 rounded-full bg-[#EF4444]" />
                   <div className="w-3 h-3 rounded-full bg-[#22C55E]" />
                   <div className="w-3 h-3 rounded-full bg-[#FACC15]" />
                 </div>
-                <span className="text-xs font-mono text-[#DCD2C4] tracking-wider">
+                <span className="text-[10px] sm:text-xs font-mono text-[#DCD2C4] tracking-wider">
                   HYDRAWASH // OPS MONITOR
                 </span>
                 <span className="text-[10px] text-[#FF7A1A] bg-[#FF7A1A]/10 border border-[#FF7A1A]/30 px-2 py-0.5 rounded-full font-mono">
@@ -987,7 +1005,7 @@ export default function HeroFactory({ stats = null, onRefreshStats }) {
                 </span>
               </div>
 
-              <div className="grid grid-cols-3 gap-3 mb-6">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3 mb-6">
                 {[
                   { label: 'Active Loads', val: stats ? stats.pending : '—', delta: 'In Queue', accent: true },
                   { label: 'Delivered', val: stats ? stats.delivered : '—', delta: 'Completed', accent: false },
@@ -1007,17 +1025,17 @@ export default function HeroFactory({ stats = null, onRefreshStats }) {
                 </p>
                 {activeBatches.length > 0 ? (
                   activeBatches.map((b) => (
-                    <div key={b.order_code} className="flex items-center justify-between p-3.5 rounded-xl bg-[#131418] border border-[#F4F1EA]/10">
-                      <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-lg bg-[#FF7A1A]/10 border border-[#FF7A1A]/20 flex items-center justify-center text-[#FF7A1A]">
+                    <div key={b.order_code} className="flex flex-wrap items-center justify-between gap-2 p-3 sm:p-3.5 rounded-xl bg-[#131418] border border-[#F4F1EA]/10">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-8 h-8 rounded-lg bg-[#FF7A1A]/10 border border-[#FF7A1A]/20 flex items-center justify-center text-[#FF7A1A] flex-shrink-0">
                           <Package className="w-4 h-4" />
                         </div>
-                        <div>
-                          <p className="text-xs font-bold text-[#F4F1EA]">Order #{b.order_code} · {b.bag_id}</p>
-                          <p className="text-[11px] text-[#A89F91]">{b.residence_name} · {b.total_count} items</p>
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-[#F4F1EA] truncate">Order #{b.order_code} · {b.bag_id}</p>
+                          <p className="text-[11px] text-[#A89F91] truncate">{b.residence_name} · {b.total_count} items</p>
                         </div>
                       </div>
-                      <span className="text-[10px] font-mono font-medium text-[#FF7A1A] bg-[#FF7A1A]/10 border border-[#FF7A1A]/30 px-2.5 py-1 rounded-full">
+                      <span className="text-[10px] font-mono font-medium text-[#FF7A1A] bg-[#FF7A1A]/10 border border-[#FF7A1A]/30 px-2.5 py-1 rounded-full flex-shrink-0">
                         {b.status}
                       </span>
                     </div>
